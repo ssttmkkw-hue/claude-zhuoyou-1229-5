@@ -126,3 +126,6 @@ dialog h2{font-size:23px;padding-right:48px;line-height:1.3}.x{position:absolute
 .replay{grid-template-rows:26px 18px;row-gap:0}.replay button{grid-row:1/3}.replay #next{grid-column:3}.replay input{grid-area:1/2;height:26px}.replay .at{grid-area:2/2;font-size:13px;line-height:18px}
 .feed.over{padding-block:8px}.feed.over .award{padding:5px 10px}.feed.over .award .av{width:38px;height:38px}
 @media(max-width:400px){.cl b.zm{font-size:18px;padding-inline:9px}.st{max-width:7.2em}}
+/* 换边时棋盘不跳：对方回合没有底栏，那块地方留给对话 */
+@media(max-width:599px),(min-height:560px) and (max-width:899px){.game.solo{grid-template-rows:auto auto minmax(min-content,2fr) minmax(0,1fr) 82px}.game.solo .pane{grid-row:4/6}}
+@media(max-height:640px) and (max-width:599px){.game.solo{grid-template-rows:auto auto minmax(min-content,2fr) minmax(0,1fr) 66px}}
