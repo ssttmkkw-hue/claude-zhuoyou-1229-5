@@ -25,6 +25,16 @@ t('联想资料：每个词都有说法，每条普通线索都有理由', () =>
 t('听得懂常见说法', () => { for (const w of '水 花 火车 快递 三国 北京 漫威 喜事 狼人 冬天 妈妈 分手 跑步 失眠夜'.split(' ')) assert(AI.knows(w), w); });
 t('AI 出的每条线索都说得出理由；灵感优先连上点亮的词', () => { for (let i = 0; i < 40; i++) { const g = AI.deal(E, { pool: L.words, size: 'full', seats: { red: ai, blue: ai } }), v = E.spyView(g), ck = w => E.checkClue(g, w), c = AI.localClue(v, 'normal', ck, { who: 'gui' }); for (const x of c.targets) assert(c.whys[x], c.w + x); for (const x of AI.ideas(v, ck, [v.mine[0]], [])) { assert(x.targets.includes(v.mine[0])); assert.equal(ck(x.w), null); } } });
 t('多翻一次时：没有漏的词就劝收手', () => { const g = mk(), v = E.guessView({ ...g, phase: 'guess', clue: { w: '海洋', n: 1 }, hits: 1, picks: 1, events: [{ t: 'clue', team: g.turn, w: '海洋', n: 1 }] }), all = CAST.flatMap(c => c.say.done); assert(all.includes(AI.localAsk(v, 'normal', 'ta', null))); });
+t('补猜提示：旧线索补上之后不再提醒，拿不准就不报个数', () => {
+  // 规则 3 漏了裁判；下一轮出足球赛时多翻一次补上了裁判
+  const past = (picks2, now = []) => ({ past: [{ mine: true, w: '规则', n: 3, hits: 2, picks: [{ w: '法院', hit: true, own: true }, { w: '哨子', hit: true, own: true }, { w: '台风', hit: false, own: false }] }, { mine: false, w: '夜晚', n: 1, hits: 1, picks: [{ w: '月亮', hit: true, own: false }] }, { mine: true, w: '三体', n: 2, hits: 2, picks: picks2 }], now });
+  const two = [{ w: '宇航员', hit: true, own: true }, { w: '太阳', hit: true, own: true }];
+  assert.deepEqual(AI.owed(past(two)).map(r => [r.w, r.left, r.sure]), [['规则', 1, true]]);
+  assert.deepEqual(AI.owed(past([...two, { w: '裁判', hit: true, bonus: true, own: true }])), []);
+  assert.deepEqual(AI.owed(past(two, [{ w: '裁判', hit: true, own: true }])), []); // 本轮正常翻到也算
+  const g = mk(); E.giveClue(g, { w: W, n: 1 }); E.pick(g, idx(g, g.turn)); E.pick(g, idx(g, g.turn)); const v = E.guessView(g); // 换边后再看
+  E.giveClue(g, { w: W + 'x', n: 1 }); E.pick(g, idx(g, 'neutral')); const r = E.guessView(g).past[0]; assert.equal(r.hits, 1); assert(r.picks[1].bonus && r.picks[1].own);
+});
 (async () => {
   const g = mk(), v = E.spyView(g), check = w => E.checkClue(g, w), [a, b] = v.mine; let calls = 0;
   const ask = { json: async p => { calls++; return /模拟|互不相干/.test(p) ? { answers: [[v.death[0]], [a, b]] } : { options: [{ clue: '嘿嘿', targets: [a, b], fun: 5 }, { clue: '哎呀', targets: [a, b], fun: 1 }, { clue: a, targets: [a] }] }; } };

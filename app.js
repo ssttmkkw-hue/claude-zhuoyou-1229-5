@@ -113,7 +113,7 @@ async function go() {
       sel = G.cards.findIndex(c => c.w === p.w); render(); if (!await beat(950, live)) return;
       const r = G.round; reveal(sel, p.why, p.by || mates(t)[0]); render();
       if (!await beat(G.round === r ? 900 : 1700, live)) return;
-    } else { if (P.quit && !E.isBonus(G)) say('say', P.quit, { who: mates(t).at(-1), team: t }); E.endTurn(G); say('sys', `${TEAM[t].name}收手`); G.plan = null; render(); if (!await beat(900, live)) return; }
+    } else { if (P.quit && !E.isBonus(G)) say('say', P.quit, { who: mates(t).at(-1), team: t }); E.endTurn(G); say('sys', `${TEAM[t].name}收手`); explain(); G.plan = null; render(); if (!await beat(900, live)) return; }
     if (G.round > P.round) rush = false;
     go();
   } catch (e) {
@@ -122,17 +122,21 @@ async function go() {
 }
 function remember(w) { recent = [...recent.filter(x => x !== w), w].slice(-60); store.set('recent', recent); }
 const pickOne = a => a[Math.floor(Math.random() * a.length)];
-const whyOf = (w, t) => G.events.filter(e => e.t === 'clue' && e.team === t && e.targets?.includes(w)).at(-1)?.whys?.[w] || ''; // 翻中之后，揭晓出题人当时怎么想的
+// 一轮打完才揭晓出题人怎么想的，而且只说已经翻中的词；轮中说会漏题
+function explain() {
+  const r = rounds().at(-1), hit = r?.picks.filter(p => p.o === r.e.team && r.e.whys?.[p.w]) || [];
+  if (hit.length) say('why', hit.map(p => `${p.w}，${r.e.whys[p.w]}`).join('；'), { team: r.e.team });
+}
 function reveal(i, why, who) {
   const t = G.turn, need = G.clue.n, r = G.round; E.pick(G, i, why); flip = i; sel = null;
   const e = G.events.at(-1); if (who) e.by = who; const good = e.o === t, foe = E.other(t), buddy = who || mates(t)[0];
-  say('flip', e.w, { o: e.o, team: t, bonus: e.bonus, why: good ? whyOf(e.w, t) : '' });
+  say('flip', e.w, { o: e.o, team: t, bonus: e.bonus });
   if (G.phase === 'over') return finish();
   tone(good ? SND.hit : SND.miss);
   if (!good) { speak(buddy, 'miss', t); if (Math.random() < .6) speak(pickOne([spyOf(foe), ...mates(foe)]), 'taunt', foe); }
   else if (G.hits === need && G.round === r || e.bonus) speak(buddy, 'hit', t);
-  if (good && human(t, 'guess') && G.round === r && E.isBonus(G)) { const old = E.guessView(G).past.filter(x => x.mine && x.hits < x.n).at(-1); say('sys', old ? `猜满了，还能多翻一个。之前「${old.w}」还差 ${old.n - old.hits} 个。` : '猜满了，还能多翻一个，也可以收手。'); }
-  if (G.round !== r) { G.plan = null; acked = false; marks = []; }
+  if (good && human(t, 'guess') && G.round === r && E.isBonus(G)) { const old = AI.owed(E.guessView(G)).at(-1); say('sys', !old ? '猜满了，还能多翻一个，也可以收手。' : old.sure ? `猜满了，还能多翻一个。之前「${old.w}」还差 ${old.left} 个。` : `猜满了，还能多翻一个。也可以回想之前的「${old.w}」。`); }
+  if (G.round !== r) { explain(); G.plan = null; acked = false; marks = []; }
 }
 function finish() {
   const w = G.winner, l = E.other(w), m = myTeam(); G.plan = null; rush = false;
@@ -191,7 +195,7 @@ function band() {
 function feed() {
   if (G.phase === 'over') return result();
   const l = G.feed.slice(-24);
-  return `<div class="feed" aria-live="polite">${l.map(m => m.k === 'say' ? `<div class="msg ${m.team}">${face(m.who, m.team)}<p><b>${name(m.who)}</b>${esc(m.text)}</p></div>` : m.k === 'flip' ? `<p class="fl"><span class="chip ${m.o}">${m.text}</span>${m.o === m.team ? (m.bonus ? '补上了' : '中了') + (m.why ? `<em>${esc(m.why)}</em>` : '') : m.o === 'death' ? '致命词' : m.o === 'neutral' ? '谁的都不是' : `是${TEAM[m.o].name}的词`}</p>` : m.k === 'clue' ? `<p class="fl"><span class="cc ${m.team}">${TEAM[m.team].name}<b>${esc(m.text)}</b>${m.n}</span></p>` : `<p class="fl">${esc(m.text)}</p>`).join('')}${asking ? `<p class="fl">队友在想</p>` : ''}</div>`;
+  return `<div class="feed" aria-live="polite">${l.map(m => m.k === 'say' ? `<div class="msg ${m.team}">${face(m.who, m.team)}<p><b>${name(m.who)}</b>${esc(m.text)}</p></div>` : m.k === 'flip' ? `<p class="fl"><span class="chip ${m.o}">${m.text}</span>${m.o === m.team ? (m.bonus ? '补上了' : '中了') : m.o === 'death' ? '致命词' : m.o === 'neutral' ? '谁的都不是' : `是${TEAM[m.o].name}的词`}</p>` : m.k === 'why' ? `<p class="fl why2">${esc(m.text)}</p>` : m.k === 'clue' ? `<p class="fl"><span class="cc ${m.team}">${TEAM[m.team].name}<b>${esc(m.text)}</b>${m.n}</span></p>` : `<p class="fl">${esc(m.text)}</p>`).join('')}${asking ? `<p class="fl">队友在想</p>` : ''}</div>`;
 }
 function awards() {
   const rs = rounds(), out = [], m = myTeam(), top = t => rs.filter(r => r.hits > 1 && (!t || r.e.team === t)).sort((a, b) => b.hits - a.hits || a.e.round - b.e.round)[0], best = top(m) || top(), who = id => id === 'you' ? '你' : name(id);
@@ -261,12 +265,19 @@ function settingsBody() {
     <div class="row">${fsOk() ? '<button data-do="full">全屏</button>' : ''}<button data-do="hot">一台设备多人玩</button></div>`;
 }
 const menuBody = () => `<h2>菜单</h2><div class="list"><button data-do="log">线索历史</button><button data-do="tutorial">教程</button><button data-do="settings">设置</button>${fsOk() ? '<button data-do="full">全屏</button>' : ''}<button data-do="home">回首页</button></div>`;
+// 教程里的小局，规矩和正式对局一样：翻错立刻结束，猜满还能多翻一个，翻过一个才能收手
+const KIND = { r: 'red', b: 'blue', n: 'neutral', d: 'death' };
+function tryState(q) {
+  let hits = 0; const o = tut.open || [];
+  for (const i of o) { const k = q.tiles[i][1]; if (k !== 'r') return { hits, end: { b: '翻到对方的词，本轮结束，还帮他们找到一个', n: '中立词，本轮结束', d: '致命词，当场就输' }[k] }; if (++hits > q.n) return { hits, ok: true, end: q.done }; }
+  return tut.stop ? { hits, ok: hits >= (q.stopAt || q.n), end: hits >= (q.stopAt || q.n) ? q.stop : '收手了，可是还有一个很明显' } : { hits };
+}
 function tutBody() {
   const T = TUTORIAL, p = T[tutPage]; let body = `<div class="pic">${p.pic || ''}</div>`;
-  if (p.play) { const q = p.play, o = tut.open || [], hit = o.filter(i => q.tiles[i][1] === 'r').length, last = o.at(-1), done = hit === q.n;
-    body = `<div class="pic try"><div class="band red">${face('gui', 'red')}<div class="cl"><b>${q.clue}</b><span class="pips">${[0, 1].map(i => `<i class="${i < hit ? 'on' : ''}"></i>`).join('')}</span></div></div><div class="board" style="--n:2">${q.tiles.map(([w, k], i) => `<button class="tile l2${o.includes(i) ? ` open k-${{ r: 'red', b: 'blue', n: 'neutral' }[k]}` : ''}" data-try="${i}" ${o.includes(i) || done ? 'disabled' : ''}><span class="word">${w}</span></button>`).join('')}</div><p class="say">${done ? q.done : last === undefined ? '翻开两个和它有关的词' : (q.tiles[last][1] === 'r' ? '对，' : '不对，') + q.tiles[last][2]}</p></div>`; }
+  if (p.play) { const q = p.play, o = tut.open || [], x = tryState(q), full = x.hits >= q.n;
+    body = `<div class="pic try"><div class="band red">${face('gui', 'red')}<div class="cl"><b>${q.clue}</b><strong class="cn">${q.n}</strong></div><small class="st">已中 ${Math.min(x.hits, q.n)} / ${q.n}</small></div><div class="board" style="--n:3">${q.tiles.map(([w, k], i) => `<button class="tile l${w.length}${o.includes(i) ? ` open k-${KIND[k]}` : ''}" data-try="${i}" ${o.includes(i) || x.end ? 'disabled' : ''}><span class="word">${w}</span></button>`).join('')}</div><p class="say ${x.end ? x.ok ? 'good' : 'bad' : ''}" role="status">${x.end || (o.length ? full ? q.full : `对，${q.tiles[o.at(-1)][2]}。${q.next}` : q.t)}</p><div class="row">${x.end ? `<button data-again="1">${x.ok ? '再玩一次' : '重新挑战'}</button>` : `<button data-stop="1" ${o.length ? '' : 'disabled'}>收手</button>`}</div></div>`; }
   if (p.give) { const q = p.give, c = tut.give, r = c === undefined ? null : q.opts[c];
-    body = `<div class="pic try"><div class="board" style="--n:3">${q.own.map(w => `<span class="tile k-red l2 ${r && (r[1] === 1 || r[1] === 2 && w === q.own[0]) ? 'sel' : ''}"><span class="word">${w}</span>${ico('fox')}</span>`).join('')}<span class="tile k-death l3 ${r && !r[1] ? 'sel' : ''}"><span class="word">${q.bad}</span>${ico('skull')}</span></div><div class="ideas">${q.opts.map((x, i) => `<button data-give="${i}" aria-pressed="${c === i}">${x[0]}</button>`).join('')}</div><p class="say">${r ? r[2] : '用哪个词连起两个红词？'}</p></div>`; }
+    body = `<div class="pic try"><div class="board" style="--n:3">${q.own.map(w => `<span class="tile k-red l2 ${r && (r[1] === 1 || r[1] === 2 && w === q.own[0]) ? 'sel' : ''}"><span class="word">${w}</span>${ico('fox')}</span>`).join('')}<span class="tile k-death l3 ${r && !r[1] ? 'sel' : ''}"><span class="word">${q.bad}</span>${ico('skull')}</span></div><div class="ideas">${q.opts.map((x, i) => `<button data-give="${i}" aria-pressed="${c === i}">${x[0]}</button>`).join('')}</div><p class="say ${r ? r[1] === 1 ? 'good' : 'bad' : ''}" role="status">${r ? r[2] : '用哪个词连起两个红词？'}</p></div>`; }
   return `<h2>${p.t}</h2>${body}<div class="tnav"><button data-tut="-1" ${tutPage ? '' : 'disabled'}>上一页</button><span class="pips2">${T.map((_, i) => `<i class="${i === tutPage ? 'on' : ''}"></i>`).join('')}</span><button class="main" data-tut="1">${tutPage === T.length - 1 ? '开一局' : '下一页'}</button></div>`;
 }
 const SHEETS = { log: () => logBody(), red: () => logBody('red'), blue: () => logBody('blue'), seat: seatBody, settings: settingsBody, menu: menuBody, tutorial: tutBody };
@@ -282,7 +293,7 @@ const DO = { close: closeSheet, log: () => openSheet('log'), settings: () => ope
 const CLICK = {
   toLineup() { view = 'lineup'; render(); }, start() { start(set.cast); }, again() { G.hot ? start(HOT, true) : start(watching() ? WATCH() : set.cast); }, watch() { showKey = true; start(WATCH()); },
   resume() { view = 'game'; aiErr = null; paused = false; rush = false; go(); }, toHome: goHome, openTutorial: toTutorial, openSettings: DO.settings, openMenu() { openSheet('menu'); }, openLog: DO.log,
-  ack() { acked = true; render(); }, confirm() { if (sel !== null) humanFlip(sel); }, end() { say('sys', `${TEAM[G.turn].name}收手`); E.endTurn(G); sel = null; acked = false; go(); }, void() { E.voidClue(G); say('sys', '线索违规，这轮作废。'); sel = null; acked = false; go(); },
+  ack() { acked = true; render(); }, confirm() { if (sel !== null) humanFlip(sel); }, end() { say('sys', `${TEAM[G.turn].name}收手`); E.endTurn(G); explain(); sel = null; acked = false; go(); }, void() { E.voidClue(G); say('sys', '线索违规，这轮作废。'); sel = null; acked = false; go(); },
   retry() { aiErr = null; go(); }, pause() { paused = !paused; sel = null; go(); }, key() { showKey = !showKey; render(); }, rush() { rush = true; render(); },
   toLocal() { aiErr = null; set.engine = 'local'; if (G.phase === 'guess' && human(G.turn, 'spy') && !AI.knows(G.clue.w)) { if (E.canVoid(G)) { draft = { ...G.clue }; err = `内置 AI 不认识「${G.clue.w}」，换一个吧。`; E.retractClue(G); } else { E.endTurn(G); } } go(); },
   less() { draft.n--; err = hint = ''; render(); }, more() { draft.n++; err = hint = ''; render(); },
@@ -309,8 +320,10 @@ document.addEventListener('click', ev => {
   if (d.seat) { const [t, i] = d.seat.split('.'); seatAt = [t, +i]; return openSheet('seat'); }
   if (d.log) return openSheet(d.log);
   if (d.tut) { const n = tutPage + +d.tut; if (n >= TUTORIAL.length) { store.set('seen', 1); closeSheet(); if (view !== 'game') { view = 'lineup'; render(); } return; } tutPage = n; tut = {}; return openSheet('tutorial'); }
-  if (d.try) { const q = TUTORIAL[tutPage].play.tiles[d.try]; (tut.open ||= []).push(+d.try); tone(q[1] === 'r' ? SND.hit : SND.miss); return openSheet('tutorial'); }
-  if (d.give) { tut.give = +d.give; tone(TUTORIAL[tutPage].give.opts[d.give][1] ? SND.hit : SND.death); return openSheet('tutorial'); }
+  if (d.try) { const q = TUTORIAL[tutPage].play.tiles[d.try]; (tut.open ||= []).push(+d.try); tone(q[1] === 'r' ? SND.hit : q[1] === 'd' ? SND.death : SND.miss); return openSheet('tutorial'); }
+  if (d.stop) { tut.stop = 1; return openSheet('tutorial'); }
+  if (d.again) { tut = {}; return openSheet('tutorial'); }
+  if (d.give) { tut.give = +d.give; tone([SND.death, SND.hit, SND.miss][TUTORIAL[tutPage].give.opts[d.give][1]]); return openSheet('tutorial'); }
   if (d.idea) { const x = ideas[d.idea], y = x.targets.filter(t => x.whys[t]).map(t => `${t}，${x.whys[t]}`); draft = { w: x.w, n: x.n }; marks = [...x.targets]; hint = ''; tip = y.join('；') + (x.lost.length ? `。「${x.lost.join('、')}」没连上，留到下一轮` : ''); return render(); }
   if (d.i) { const i = +d.i, w = G.cards[i].w; tone(SND.tap);
     if (G.phase === 'clue') { marks = marks.includes(w) ? marks.filter(x => x !== w) : [...marks, w]; draft.n = Math.max(1, marks.length); ideas = null; err = hint = tip = ''; return render(); }

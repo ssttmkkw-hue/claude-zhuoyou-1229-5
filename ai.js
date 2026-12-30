@@ -167,7 +167,7 @@ const AI = (() => {
     for (const x of sc.slice(0, need)) { if (lost(x) && (picks.length || v.picks)) break; picks.push({ w: x.w, why: why(x), wild: lost(x) }); }
     if (picks.length === need && !picks.some(p => p.wild)) { // 线索用完：回头补以前没找齐的
       let best = null;
-      for (const r of v.past) if (r.mine && r.hits < r.n) for (const x of sense(r.w, v.words.filter(w => !picks.some(p => p.w === w)), P.noise, rnd).slice(0, 1)) if (x.raw && x.s >= P.bonus - nerve && (!best || x.s > best.s)) best = { w: x.w, s: x.s, why: `之前「${r.w}」漏的` };
+      for (const r of owed(v)) for (const x of sense(r.w, v.words.filter(w => !picks.some(p => p.w === w)), P.noise, rnd).slice(0, 1)) if (x.raw && x.s >= P.bonus - nerve && (!best || x.s > best.s)) best = { w: x.w, s: x.s, why: `之前「${r.w}」漏的` };
       if (best) picks.push({ w: best.w, why: best.why });
     }
     // 商量：甲先说，乙补充或提出另一个想法，甲再拍板
@@ -181,7 +181,18 @@ const AI = (() => {
     const quit = picks.length < need; // 没猜满就收手，说一句为什么
     return { talk, picks: picks.map(({ w, why }, i) => ({ w, why, by: i % 2 ? b : a })), quit: quit ? say(b, 'stop', {}, rnd) : '' };
   }
-  const owed = v => v.past.filter(r => r.mine && r.hits < r.n); // 以前没找齐的线索
+  // 以前没找齐的线索，还差几个。只用公开信息推：后来翻出的己方词，跟哪条旧线索最搭就算补上了哪条；
+  // 拿不准时 sure 为 false，界面就不报具体个数
+  function owed(v) {
+    const rs = [], fit = (r, w) => assoc(r.w)?.get(w) || 0;
+    const fill = (w, bonus) => {
+      const open = rs.filter(r => r.left > 0); if (!open.length) return;
+      const best = open.map(r => [fit(r, w), r]).reverse().sort((a, b) => b[0] - a[0])[0]; // 一样搭就算最近那条
+      if (bonus || best[0] >= .6) { best[1].left--; if (best[0] < .6) open.forEach(r => { r.sure = false; }); } else if (best[0] >= .3) best[1].sure = false;
+    };
+    for (const r of [...v.past, { picks: v.now || [] }]) { for (const p of r.picks) if (p.own) fill(p.w, p.bonus); if (r.mine) rs.push({ w: r.w, n: r.n, left: r.n - r.hits, sure: true }); }
+    return rs.filter(r => r.left > 0);
+  }
   function localAsk(v, level, who, word, rnd = Math.random) { // 玩家问队友：整体想法，或某个词行不行
     if (v.hits >= v.clue.n) { // 只剩多翻的一次：只谈以前漏的，没漏就劝收手
       const got = owed(v).map(r => ({ r, x: sense(r.w, v.words, .2, rnd).find(x => (!word || x.w === word) && x.raw >= .4) })).filter(y => y.x).sort((a, b) => b.x.s - a.x.s)[0];
@@ -232,7 +243,7 @@ ${past}
   const askPrompt = (v, level, who, word) => `${RULES}
 你是猜词方队友，角色是${persona(who)}。${LEVEL[level].prompt}你只看得到词面，不知道归属。
 未翻开的词：${v.words.join('、')}
-线索：「${v.clue.w}」，数量 ${v.clue.n}，已猜中 ${v.hits} 个。${v.hits >= v.clue.n ? `\n这条已经猜满，只剩一次额外机会，只该用来补以前漏的：${owed(v).map(r => `「${r.w}」还差 ${r.n - r.hits} 个`).join('，') || '没有漏的，应该劝队友收手'}。` : ''}
+线索：「${v.clue.w}」，数量 ${v.clue.n}，已猜中 ${v.hits} 个。${v.hits >= v.clue.n ? `\n这条已经猜满，只剩一次额外机会，只该用来补以前漏的：${owed(v).map(r => `「${r.w}」还差 ${r.left} 个`).join('，') || '没有漏的，应该劝队友收手'}。` : ''}
 ${word ? `队友问你：「${word}」行不行？给出态度和理由。` : '队友问你怎么看。说出你最有把握的一个词和理由。'}
 一到两句，40 字以内，带上性格，像朋友打牌时说话。只输出这句话。`;
   const text = (x, n) => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, n) : '', arr = x => Array.isArray(x) ? x : [];
@@ -265,6 +276,6 @@ ${word ? `队友问你：「${word}」行不行？给出态度和理由。` : '�
   }
   const claudeAsk = async (ask, v, level, who, word) => text(await ask.text(askPrompt(v, level, who, word)), 90) || '……我也说不好。';
 
-  return { LEVEL, deal, assoc, knows, reason, rankClues, localClue, ideas, localGuess, localAsk, claudeClue, claudeGuess, claudeAsk, cluePrompt, guessPrompt, trialPrompt, askPrompt };
+  return { LEVEL, deal, assoc, knows, reason, rankClues, localClue, ideas, localGuess, localAsk, claudeClue, claudeGuess, claudeAsk, cluePrompt, guessPrompt, trialPrompt, askPrompt, owed };
 })();
 if (typeof module !== 'undefined') module.exports = AI;

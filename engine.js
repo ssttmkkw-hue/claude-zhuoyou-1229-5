@@ -88,10 +88,10 @@ const Engine = (() => {
     const rounds = [];
     for (const e of g.events) {
       if (e.t === 'clue') rounds.push({ mine: e.team === g.turn, w: e.w, n: e.n, hits: 0, picks: [] });
-      if (e.t === 'pick') { const r = rounds.at(-1), hit = e.o === e.team; r.picks.push({ w: e.w, hit }); if (hit) r.hits++; }
+      if (e.t === 'pick') { const r = rounds.at(-1), hit = e.o === e.team; r.picks.push({ w: e.w, hit, bonus: !!e.bonus, own: e.o === g.turn }); if (hit && !e.bonus) r.hits++; } // own：翻出来的是我们队的词（可能是对方帮忙翻的）
       if (e.t === 'void') rounds.pop();
     }
-    return { words: g.cards.filter(c => !c.open).map(c => c.w), clue: g.clue && { ...g.clue }, hits: g.hits, picks: g.picks, left: left(g, g.turn), theirLeft: left(g, other(g.turn)), past: rounds.slice(0, -1) };
+    return { words: g.cards.filter(c => !c.open).map(c => c.w), clue: g.clue && { ...g.clue }, hits: g.hits, picks: g.picks, left: left(g, g.turn), theirLeft: left(g, other(g.turn)), past: rounds.slice(0, -1), now: rounds.at(-1)?.picks || [] };
   }
   return { SIZES, other, drawWords, newGame, left, checkClue, giveClue, pick, isBonus, canEnd, endTurn, canVoid, voidClue, retractClue, spyView, guessView };
 })();
