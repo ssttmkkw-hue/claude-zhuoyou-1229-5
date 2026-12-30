@@ -82,13 +82,14 @@ const Engine = (() => {
   // 信息隔离：AI 只能拿到自己角色该看到的内容
   function spyView(g, me = g.turn) {
     const of = o => g.cards.filter(c => !c.open && c.o === o).map(c => c.w);
-    return { mine: of(me), theirs: of(other(me)), neutral: of('neutral'), death: of('death'), used: g.events.filter(e => e.t === 'clue' && e.team === me).map(e => e.w), board: g.cards.map(c => c.w) };
+    return { mine: of(me), theirs: of(other(me)), neutral: of('neutral'), death: of('death'), used: g.events.filter(e => e.t === 'clue' && e.team === me).map(e => e.w), board: g.cards.map(c => c.w),
+      hinted: g.events.filter(e => e.t === 'clue' && e.team === me).slice(-2).flatMap(e => e.targets || []) };
   }
   function guessView(g) {
     const rounds = [];
     for (const e of g.events) {
       if (e.t === 'clue') rounds.push({ mine: e.team === g.turn, w: e.w, n: e.n, hits: 0, picks: [] });
-      if (e.t === 'pick') { const r = rounds.at(-1), hit = e.o === e.team; r.picks.push({ w: e.w, hit, bonus: !!e.bonus, own: e.o === g.turn }); if (hit && !e.bonus) r.hits++; } // own：翻出来的是我们队的词（可能是对方帮忙翻的）
+      if (e.t === 'pick') { const r = rounds.at(-1), hit = e.o === e.team; r.picks.push({ w: e.w, hit, bonus: !!e.bonus, own: e.o === g.turn, foe: e.o === other(g.turn) }); if (hit && !e.bonus) r.hits++; } // own：翻出来的是我们队的词（可能是对方帮忙翻的）
       if (e.t === 'void') rounds.pop();
     }
     return { words: g.cards.filter(c => !c.open).map(c => c.w), clue: g.clue && { ...g.clue }, hits: g.hits, picks: g.picks, left: left(g, g.turn), theirLeft: left(g, other(g.turn)), past: rounds.slice(0, -1), now: rounds.at(-1)?.picks || [] };

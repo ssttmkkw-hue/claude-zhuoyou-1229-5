@@ -1,12 +1,15 @@
 // 两种大脑：内置（离线、即时，用精选线索库）与 Claude（能听懂任意线索）。二者都只接收角色视图，拿不到不该看的信息。
 const AI = (() => {
   const node = typeof module !== 'undefined';
-  const L = node ? require('./words.js') : Lex, T = node ? require('./themes.js').Themes : Themes, H = node ? require('./more.js').Heard : Heard, F = node ? require('./facts.js') : { TIES, WHYS }, { CASTBY: C, line: say } = node ? require('./cast.js') : { CASTBY, line };
-  // max 一条线索最多连几个；noise 猜词时的走神程度；enemy/neutral/death 出线索时对各类词的警惕
+  const L = node ? require('./words.js') : Lex, T = node ? require('./themes.js').Themes : Themes, H = node ? require('./more.js').Heard : Heard, F = node ? require('./facts.js') : { TIES, WHYS }, R = node ? require('./rates.js').RATES : RATES, { CASTBY: C, line: say } = node ? require('./cast.js') : { CASTBY, line };
+  // 难度差在会不会想，不差在故意猜错：
+  // 简单只用常识、只翻有把握的；标准会用有趣的梗、会补旧线索；困难会排除对方的词、按局势冒险、出题前推演更多遍
+  // max 一条最多连几个；weak 允许连的最弱关联；sims 出题前替队友试猜几遍；noise 猜词时每个人联想的差异；
+  // enemy/neutral/death 试猜时翻错的代价；stop 低于它就收手；bonus 高于它才多翻；foe 多看重对方线索；push 落后时多敢冒险
   const LEVEL = {
-    easy:   { max: 2, spyNoise: .9, noise: 1.22, enemy: .5, neutral: .15, death: 3, stop: .35, bonus: 9,  prompt: '你是新手水平，凭第一直觉。' },
-    normal: { max: 3, spyNoise: .5, noise: .95,  enemy: .8, neutral: .4,  death: 5,   stop: .42, bonus: .9, prompt: '你是熟练玩家。' },
-    hard:   { max: 5, spyNoise: .2, noise: .66, enemy: .9, neutral: .6,  death: 7,   stop: .42, bonus: .6, prompt: '你是顶尖高手，会先推演再下手。' },
+    easy:   { max: 2, weak: .7,  sims: 16, spyNoise: .8, noise: 1.15, enemy: .8, neutral: .4, death: 10, stop: .55, bonus: 9,  foe: 0,   push: 0,   prompt: '你是新手水平，只用生活常识，只选最有把握的。' },
+    normal: { max: 3, weak: .7,  sims: 30, spyNoise: .5, noise: 1.2,  enemy: 1,  neutral: .6, death: 14, stop: .34, bonus: .8, foe: .15, push: .4,  prompt: '你是熟练玩家。' },
+    hard:   { max: 5, weak: .7,  sims: 50, spyNoise: .2, noise: .95, enemy: 1.2, neutral: .7, death: 18, stop: .34, bonus: .6, foe: .45, push: 1, prompt: '你是顶尖高手，会先推演再下手，会用对方的线索做排除，落后时敢冒险。' },
   };
   const style = id => C[id] || { taste: '', bold: 0, nerve: 0 };
 
@@ -23,6 +26,13 @@ const AI = (() => {
     for (const p of l.slice(i + 1).split(' ; ')) { const k = p.indexOf('='), w = p.slice(0, k).trim(), far = w[0] === '?', x = far ? w.slice(1) : w; m.set(x, p.slice(k + 1).trim()); if (far && c.w.has(x)) c.w.set(x, .35); }
     whys.set(c, m);
   }
+  // 盲评分覆盖原来凭感觉写的强弱：3 马上想到，2 想一下能对上，1 牵强，0 对不上（后两档 AI 不会主动连）
+  const rated = new Map(), fame = new Map(), GRADE = [1, .75, .4, .15];
+  for (const l of R.trim().split('\n')) {
+    const [head, ...g] = l.split('|'), [c, k] = head.split(' '), m = new Map(); g.forEach((ws, i) => ws && ws.split(' ').forEach(w => m.set(w, GRADE[i])));
+    for (const src of [T.by.get(c), L.byName.get(c)]) if (src) for (const w of src.w.keys()) if (m.has(w)) src.w.set(w, m.get(w));
+    for (const n of L.byName.get(c)?.names || [c]) { rated.set(n, m); fame.set(n, +k); } rated.set(c, m); fame.set(c, +k);
+  }
   const COMMON = '的一不了是大小人子儿头老上下中有在第个们之好多什么怎气机手天地出来会着';
   const chars = t => [...new Set(t)].filter(x => !COMMON.includes(x));
   const inside = (a, b) => a.length > 1 && b.length > 1 && (a.includes(b) || b.includes(a));
@@ -36,9 +46,10 @@ const AI = (() => {
     if (L.links.has(clue)) {
       const sum = new Map(); for (const c of L.links.get(clue)) c.w.forEach((v, w) => sum.set(w, (sum.get(w) || 0) + v * c.w.get(clue))); sum.forEach((v, w) => add(w, Math.min(.9, v * .45)));
     }
+    rated.get(clue)?.forEach((v, w) => { if (w !== clue) out.set(w, v); }); // 评过分的以评分为准
     const exact = out.size;
-    for (const [src] of sources) for (const [name, m] of src) if (inside(name, clue)) { const q = .55 + .35 * Math.min(name.length, clue.length) / Math.max(name.length, clue.length); m.forEach((v, w) => add(w, v * q)); }
-    for (const w of L.words) if (w !== clue && inside(w, clue)) assoc(w)?.forEach((v, x) => add(x, v * .7));
+    for (const [src] of sources) for (const [name, m] of src) if (inside(name, clue)) { const q = .55 + .35 * Math.min(name.length, clue.length) / Math.max(name.length, clue.length); m.forEach((v, w) => { if (!rated.get(clue)?.has(w)) add(w, v * q); }); }
+    for (const w of L.words) if (w !== clue && inside(w, clue)) assoc(w)?.forEach((v, x) => { if (!rated.get(clue)?.has(x)) add(x, v * .7); });
     if (exact || Math.max(0, ...out.values()) >= .6) return out;
     // 整个词没听过：拆成字去联想，字对上越多越像；只算模糊印象，容易猜偏
     const cs = chars(clue), sum = new Map();
@@ -53,28 +64,49 @@ const AI = (() => {
   const reason = (clue, w) => T.by.get(clue)?.why.get(w) || whys.get(L.byName.get(clue))?.get(w) || '';
 
   // ---------- 内置：出线索 ----------
+  // likes 线索偏好：'' 综合，'活' 日常，'影' 影视，'典' 历史文化。不是人人都懂的，默认少出；选了那一类才放开
+  const kindOf = t => t === '怪' || t === '直' ? '活' : t;
+  const broad = name => [...rated.get(name)?.values() || []].filter(x => x === 1).length > 4; // “水果”“天气”这种分类词：干巴，还容易把别人的词也带上
+  const liking = (name, taste, likes) => (likes ? kindOf(taste) === likes ? .7 : -.6 : 0) - (fame.get(name) < 3 && kindOf(taste) !== likes ? .9 : 0);
   // must：玩家想连的词（灵感功能用），给了就只围着这些词想；返回按分数排好的若干条
-  function rankClues(v, level, check, { who, recent = [], must, rnd = Math.random } = {}) {
+  function rankClues(v, level, check, { who, recent = [], must, likes = '', rnd = Math.random } = {}) {
     const P = LEVEL[level], S = style(who), seen = new Set(recent), out = [];
+    const behind = Math.max(-2, Math.min(3, v.mine.length - v.theirs.length)) * .12 * P.push; // 落后就多连一个，领先就求稳
     const cands = T.list.filter(t => !v.board?.includes(t.clue)).map(t => [t.clue, t.taste]).concat(L.concepts.map(c => [c.names.find(x => !check(x)), '直']));
     for (const [name, taste] of cands) {
       if (!name || check(name)) continue;
       const m = assoc(name), s = w => m.get(w) || 0, top = list => Math.max(0, ...list.map(s));
-      const held = w => !!must?.includes(w), mine = v.mine.map(w => [w, s(w)]).filter(x => x[1] >= .45 && reason(name, x[0])).sort((a, b) => held(b[0]) - held(a[0]) || b[1] - a[1]).slice(0, P.max);
+      const held = w => !!must?.includes(w), mine = v.mine.map(w => [w, s(w)]).filter(x => x[1] >= (must ? .7 : P.weak) && reason(name, x[0])).sort((a, b) => held(b[0]) - held(a[0]) || b[1] - a[1]).slice(0, P.max);
       if (!mine.length || must?.length && !held(mine[0][0])) continue;
+      if (!must && mine[0][1] < .95) continue; // 至少有一个一听就懂的落脚点
       const te = top(v.theirs), tn = top(v.neutral), td = top(v.death), theme = taste !== '直';
-      const flavour = (theme ? .35 + (taste === S.taste ? .3 : 0) : 0) - (seen.has(name) ? 1.5 : 0) + (rnd() - .5) * P.spyNoise;
+      const flavour = (theme ? level === 'easy' ? .1 : .8 + (taste === S.taste ? .3 : 0) : level !== 'easy' && broad(name) ? -.35 : 0) + liking(name, taste, likes) - (seen.has(name) ? 1.5 : 0) + (rnd() - .5) * P.spyNoise;
       for (let n = 1; n <= mine.length; n++) {
-        const low = mine[n - 1][1], risk = (t, k) => t ? k * (t >= low ? t : t * .35) : 0;
-        const score = mine.slice(0, n).reduce((a, x) => a + .4 + .6 * x[1], 0) + (S.bold + .35) * (n - 1) + flavour - risk(te, P.enemy) - risk(tn, P.neutral) - td * P.death; // 致命词沾一点边也怕
-        out.push({ score, w: name, n, targets: mine.slice(0, n).map(x => x[0]) });
+        const low = Math.min(...mine.slice(0, n).map(x => x[1])), risk = (t, k) => t >= low ? k * (.6 + t) : t * k * .4;
+        const score = mine.slice(0, n).reduce((a, x) => a + x[1], 0) + (S.bold + behind + .2) * (n - 1) - (n > 2 && low < .95 ? .35 : 0) + flavour - risk(te, P.enemy) - risk(tn, P.neutral) - td * P.death; // 致命词沾一点边也怕
+        out.push({ score, flavour: flavour - (n > 2 && mine[n - 1][1] < .95 ? .35 : 0), w: name, // 宁可漂亮的二连，不硬凑三连
+          n, targets: mine.slice(0, n).map(x => x[0]) });
       }
     }
     return out.sort((a, b) => b.score - a.score);
   }
+  // 出题前先当一回普通队友：只看词面，把这条线索猜几遍。先被想到的要是别人的词，这条就得降分
+  function rehearse(c, v, level, rnd) {
+    const P = LEVEL[level], all = [...v.mine, ...v.theirs, ...v.neutral, ...v.death]; let sum = 0;
+    for (let k = 0; k < P.sims; k++) for (const x of sense(c.w, all, .8, rnd).slice(0, c.n)) {
+      if (v.mine.includes(x.w)) sum++; else { sum -= v.death.includes(x.w) ? P.death : v.theirs.includes(x.w) ? P.enemy : P.neutral; break; }
+    }
+    return sum / P.sims;
+  }
+  // 以前点过、队友还没翻的词（v.hinted）少再点一遍：队友可能会自己补上，翻来覆去说同一组也没意思
   function localClue(v, level, check, opt = {}) {
-    const best = rankClues(v, level, check, opt)[0];
+    const P = LEVEL[level], S = style(opt.who), rnd = opt.rnd || Math.random, all = rankClues(v, level, check, opt), names = [...new Set(all.map(c => c.w))].slice(0, 16);
+    const best = all.filter(c => names.includes(c.w)).map(c => ({ ...c, real: rehearse(c, v, level, rnd) - (level === 'easy' ? 0 : c.targets.filter(w => v.hinted?.includes(w)).length * .3) })).map(c => ({ ...c, sc: c.real + c.flavour + (S.bold + .3 + Math.max(0, v.mine.length - v.theirs.length) * .1 * P.push) * (c.n - 1) })).sort((a, b) => b.sc - a.sc)[0];
     if (best) return { w: best.w, n: best.n, targets: best.targets, whys: Object.fromEntries(best.targets.map(t => [t, reason(best.w, t)])) };
+    // 没有漂亮的线索：老老实实连一个，挑最不容易误会的说法
+    const plain = [...rated].flatMap(([name, m]) => check(name) ? [] : v.mine.filter(w => m.get(w) >= .7 && reason(name, w)).map(w => ({ w: name, n: 1, targets: [w] }))).map(c => ({ ...c, real: rehearse(c, v, level, rnd) })).sort((a, b) => b.real - a.real)[0];
+    const near = plain || [...ties].filter(([name, m]) => m.size < 3 && !check(name) && v.mine.some(w => m.get(w) > .9)).slice(0, 40).map(([name, m]) => ({ w: name, n: 1, targets: [v.mine.find(w => m.get(w) > .9)] })).map(c => ({ ...c, real: rehearse(c, v, level, rnd) })).sort((a, b) => b.real - a.real)[0];
+    if (near) return { ...near, whys: Object.fromEntries(near.targets.map(t => [t, reason(near.w, t)])) };
     const any = L.concepts.map(c => c.names.find(x => !check(x))).find(Boolean) || ['随缘', '玄学', '冥冥', '嘿嘿', '哎呀'].find(x => !check(x));
     return { w: any, n: 1, targets: [], whys: {} };
   }
@@ -86,15 +118,15 @@ const AI = (() => {
     for (const h of best) { const f = h.filter(w => !used.has(w)); if (f.length > 1) { sc += f.length; f.forEach(w => used.add(w)); } }
     return sc;
   }
-  // 每队一串三个、一串两个，先手多一串（要找的词多一个）；其中几串再混进一个“也沾边”的别人的词，才有取舍
+  // 两队各埋几串三连，先手多半再多一串二连（要找的词多一个）；其中几串再混进一个“也沾边”的别人的词，才有取舍
   function plant(g, opt, rnd) {
     const banned = new Set(opt.avoid || []), used = new Set(), big = g.cards.length > 16, foe = g.first === 'red' ? 'blue' : 'red';
-    const pool = T.list.map(t => t.w).concat(L.concepts.map(c => c.w)), bait = [...(rnd() < .35 ? ['death'] : []), ...(big ? [foe, g.first] : []), 'neutral', 'neutral'];
+    const likes = opt.likes || '', pool = [...T.list.filter(t => fame.get(t.clue) > 2 || kindOf(t.taste) === likes).flatMap(t => Array(likes ? kindOf(t.taste) === likes ? 8 : 1 : 3).fill(t.w)), ...L.concepts.map(c => c.w)], bait = [...(rnd() < .35 ? ['death'] : []), ...(big ? [foe, g.first] : []), 'neutral', 'neutral'];
     const put = (w, o) => { const to = g.cards.find(c => c.o === o && !used.has(c.w)), at = g.cards.find(c => c.w === w); if (!to) return; if (at !== to) { if (at) at.w = to.w; to.w = w; } used.add(w); };
-    const jobs = big ? [[3, g.first], [3, foe], [2, g.first], [2, foe], [2, g.first]] : [[2, g.first], [2, foe], [2, g.first]];
+    const jobs = big ? [[3, g.first], [3, foe], [3, g.first], [3, foe], ...(rnd() < .85 ? [[2, g.first]] : [])] : [[3, g.first], [3, foe], ...(rnd() < .7 ? /* 自对弈各 2500 局调出来的：先手胜率约一半 */ [[2, g.first]] : [])];
     for (const [n, o] of jobs) for (let k = 0; k < 30; k++) {
-      const m = [...pool[Math.floor(rnd() * pool.length)]].filter(([w]) => !used.has(w) && !banned.has(w)).sort(() => rnd() - .5), ws = m.filter(x => x[1] >= .75).slice(0, n).map(x => x[0]);
-      if (ws.length < n || g.cards.filter(c => c.o === o && !used.has(c.w)).length < n) continue;
+      const m = [...pool[Math.floor(rnd() * pool.length)]].filter(([w]) => !used.has(w) && !banned.has(w)).sort(() => rnd() - .5), ws = m.filter(x => x[1] >= .7).slice(0, n).map(x => x[0]);
+      if (ws.length < n || !ws.some(w => m.find(x => x[0] === w)[1] === 1) || g.cards.filter(c => c.o === o && !used.has(c.w)).length < n) continue;
       ws.forEach(w => put(w, o));
       const i = bait.findIndex(x => x !== o), x = m.find(([w, s]) => !ws.includes(w) && s >= .4 && s < (bait[i] === 'death' ? .7 : .95)); if (i >= 0 && x) put(x[0], bait.splice(i, 1)[0]);
       break;
@@ -112,9 +144,9 @@ const AI = (() => {
     return best.g;
   }
   // 灵感：给三条不同的。点亮了词就围着它们想，也会顺手带上能一起连的别的词
-  function ideas(v, check, must, recent) {
+  function ideas(v, check, must, recent, likes) {
     const out = [], got = c => must?.length ? c.targets.filter(t => must.includes(t)).length : 0;
-    const all = rankClues(v, 'normal', check, { must: must || [], recent }).filter(c => c.score > -.6).sort((a, b) => got(b) - got(a) || b.score + b.n - a.score - a.n);
+    const all = rankClues(v, 'normal', check, { must: must || [], recent, likes }).filter(c => c.score > -.6).sort((a, b) => got(b) - got(a) || b.score + b.n - a.score - a.n);
     for (const c of all) {
       if (out.some(x => x.w.includes(c.w) || c.w.includes(x.w) || x.m === assoc(c.w))) continue;
       out.push({ ...c, m: assoc(c.w), whys: Object.fromEntries(c.targets.map(t => [t, reason(c.w, t)])) }); if (out.length === 3) break;
@@ -138,17 +170,21 @@ const AI = (() => {
     let x = 0; const p = vec.get(a), q = vec.get(b); if (p && q) for (const [k, v] of p) x += v * (q.get(k) || 0); alike.set(key, x); return x;
   }
   // 沾亲带故：和线索最该连的那些词是一路的，容易顺着想到。返回 { 词: [分, 从哪个词想到的] }
+  const kins = new Map();
   function kin(clue) {
-    const m = assoc(clue), out = new Map(); if (!m) return out;
+    if (kins.has(clue)) return kins.get(clue); if (kins.size > 1500) kins.clear();
+    const m = assoc(clue), out = new Map(); kins.set(clue, out); if (!m) return out;
     const top = Math.max(...m.values()), heads = [...m].filter(x => x[1] >= Math.min(.75, top * .8)).slice(0, 14);
     for (const w of L.words) { const r = heads.filter(h => h[0] !== w).map(([h, v]) => [sim(h, w) * v, h]).sort((a, b) => b[0] - a[0]); if (r.length) { const v = Math.min(.6, (r[0][0] * 1.2 + (r[1]?.[0] || 0) * .8 + (r[2]?.[0] || 0) * .5)); if (v > .15) out.set(w, [v, r[0][1]]); } }
     return out;
   }
   // 猜词方眼里的把握：真关联为主，想歪为辅；完全不沾边的词几乎不会被选中
-  function sense(clue, words, noise, rnd) {
-    const m = assoc(clue) || new Map(), k = kin(clue);
+  // 分歧主要出在模棱两可的词上；一听就想到的，人人差不多
+  // 没那么有名的线索，猜的人心里更没底；正好是自己喜欢的那一类就好些
+  function sense(clue, words, noise, rnd, who) {
+    const m = assoc(clue) || new Map(), k = kin(clue), taste = T.by.get(clue)?.taste; if (fame.get(clue) < 3) noise *= 1.25; if (taste && who?.length && who.some(id => style(id).taste === taste)) noise *= .85;
     return words.map(w => { const raw = m.get(w) || 0, near = k.get(w), base = Math.max(raw, near?.[0] || 0);
-      return { w, raw, via: raw < .4 && near ? near[1] : '', s: base + (rnd() - .5) * noise * (.25 + Math.min(.75, base * 1.5)) }; }).sort((x, y) => y.s - x.s);
+      return { w, raw, via: raw < .4 && near ? near[1] : '', s: base + (rnd() - .5) * noise * (base > .9 ? .5 : .25 + Math.min(.75, base * 1.7)) }; }).sort((x, y) => y.s - x.s);
   }
   // 玩家出的线索没有现成理由：从这个词的所有理由里，挑一条话题最接近线索的来说
   // 队友商量时也用它：说的是自己的联想，不会一字不差念出出题人的理由
@@ -161,13 +197,17 @@ const AI = (() => {
     return best && best.s > .3 && (m.get(w) || 0) >= .3 ? best.y : '';
   }
   function localGuess(v, level, who = [], rnd = Math.random, focus = 1) { // focus < 1：更专心，真人出线索时用
-    const P = { ...LEVEL[level], noise: LEVEL[level].noise * focus }, [a, b = a] = who, nerve = (style(a).nerve + style(b).nerve) / 2, picks = [], sc = sense(v.clue.w, v.words, P.noise, rnd);
-    const need = Math.max(0, v.clue.n - v.hits), lost = x => x.s < (focus < 1 ? .2 : Math.min(P.stop, .3)) - nerve * .4;
+    const P = LEVEL[level], noise = P.noise * focus, [a, b = a] = who, nerve = (style(a).nerve + style(b).nerve) / 2, picks = [];
+    // 对方线索还没找齐的词，多半是对方的；落后或对方只差一个时放开胆子，领先就求稳
+    const foes = P.foe ? theirsLeft(v) : [], guard = w => P.foe * Math.max(0, ...foes.map(r => (assoc(r.w)?.get(w) || 0) - .5));
+    const sc = sense(v.clue.w, v.words, noise, rnd, who).map(x => ({ ...x, s: x.s - guard(x.w) })).sort((x, y) => y.s - x.s);
+    const dare = P.push * (v.theirLeft <= 1 ? .2 : Math.max(-.06, Math.min(.12, (v.left - v.theirLeft) * .03)));
+    const need = Math.max(0, v.clue.n - v.hits), floor = (focus < 1 ? Math.min(.24, P.stop) : P.stop) - nerve * .4 - dare, lost = x => x.s < floor;
     const why = x => gloss(v.clue.w, x.w);
-    for (const x of sc.slice(0, need)) { if (lost(x) && (picks.length || v.picks)) break; picks.push({ w: x.w, why: why(x), wild: lost(x) }); }
+    for (const x of sc.slice(0, need)) { if (lost(x) && (picks.length || v.picks)) break; picks.push({ w: x.w, why: why(x), wild: x.s < .3 }); }
     if (picks.length === need && !picks.some(p => p.wild)) { // 线索用完：回头补以前没找齐的
       let best = null;
-      for (const r of owed(v)) for (const x of sense(r.w, v.words.filter(w => !picks.some(p => p.w === w)), P.noise, rnd).slice(0, 1)) if (x.raw && x.s >= P.bonus - nerve && (!best || x.s > best.s)) best = { w: x.w, s: x.s, why: `之前「${r.w}」漏的` };
+      for (const r of owed(v)) for (const x of sense(r.w, v.words.filter(w => !picks.some(p => p.w === w)), noise, rnd, who).slice(0, 1)) if (x.raw && x.s - guard(x.w) >= P.bonus - nerve - dare && (!best || x.s > best.s)) best = { w: x.w, s: x.s, why: `之前「${r.w}」漏的` };
       if (best) picks.push({ w: best.w, why: best.why });
     }
     // 商量：甲先说，乙补充或提出另一个想法，甲再拍板
@@ -183,14 +223,15 @@ const AI = (() => {
   }
   // 以前没找齐的线索，还差几个。只用公开信息推：后来翻出的己方词，跟哪条旧线索最搭就算补上了哪条；
   // 拿不准时 sure 为 false，界面就不报具体个数
-  function owed(v) {
+  const owed = v => ledger(v, true), theirsLeft = v => ledger(v, false);
+  function ledger(v, mine) {
     const rs = [], fit = (r, w) => assoc(r.w)?.get(w) || 0;
     const fill = (w, bonus) => {
       const open = rs.filter(r => r.left > 0); if (!open.length) return;
       const best = open.map(r => [fit(r, w), r]).reverse().sort((a, b) => b[0] - a[0])[0]; // 一样搭就算最近那条
       if (bonus || best[0] >= .6) { best[1].left--; if (best[0] < .6) open.forEach(r => { r.sure = false; }); } else if (best[0] >= .3) best[1].sure = false;
     };
-    for (const r of [...v.past, { picks: v.now || [] }]) { for (const p of r.picks) if (p.own) fill(p.w, p.bonus); if (r.mine) rs.push({ w: r.w, n: r.n, left: r.n - r.hits, sure: true }); }
+    for (const r of [...v.past, { picks: v.now || [] }]) { for (const p of r.picks) if (mine ? p.own : p.foe) fill(p.w, p.bonus && r.mine === mine); if (!!r.mine === mine && r.w) rs.push({ w: r.w, n: r.n, left: r.n - r.hits, sure: true }); }
     return rs.filter(r => r.left > 0);
   }
   function localAsk(v, level, who, word, rnd = Math.random) { // 玩家问队友：整体想法，或某个词行不行
@@ -210,7 +251,8 @@ const AI = (() => {
   const RULES = '桌游：两队各有目标词。线索方给「一个词 + 数量」，猜词方据此翻词；翻到对方词或中立词本轮结束，翻到致命词直接输。';
   const list = a => a.length ? a.join('、') : '（无）', persona = id => C[id] ? `${C[id].n}（${C[id].tag}：${C[id].v}）` : '普通玩家';
   const SPY = { easy: '每条只连 1 到 2 个词，选直白的关联。', normal: '每条连 2 到 3 个词，避开致命词和对方的词。', hard: '尽量连 3 个以上；逐个排查致命词、对方词、中立词，队友有可能先选中它们的线索一律不要。' };
-  function cluePrompt(v, level, who, rejected = []) {
+  const LIKES = { 活: '日常生活', 影: '影视动漫', 典: '历史文化' };
+  function cluePrompt(v, level, who, rejected = [], likes = '') {
     return `${RULES}
 你是线索方，角色是${persona(who)}。${LEVEL[level].prompt}${SPY[level]}
 己方词：${list(v.mine)}
@@ -218,7 +260,7 @@ const AI = (() => {
 中立词（避开）：${list(v.neutral)}
 致命词（绝对避开）：${list(v.death)}
 已用过的线索（不能重复）：${list(v.used)}
-想 4 条互不相同的线索。好线索的标准：队友一听会心一笑，又能马上对上词。多用大家都熟的影视、典故、生活场景、吐槽，例如用「泰坦尼克」连冰川、船长、钢琴；少用“自然”“物品”这种分类词。冷门知识不要，硬拗的不要。
+想 4 条互不相同的线索。好线索的标准：队友一听会心一笑，又能马上对上词。多用大家都熟的影视、典故、生活场景、吐槽，例如用「泰坦尼克」连冰川、船长、钢琴；少用“自然”“物品”这种分类词。冷门知识不要，硬拗的不要；每个目标词都要听到线索就能想到，漂亮地连两个好过硬凑三个。先想想普通人第一个会想到场上的哪个词，如果是别人的词就换一条。${LIKES[likes] ? `\n玩家喜欢「${LIKES[likes]}」类的线索，尽量往这上面靠。` : ''}
 硬性规则：线索是 1 到 8 个字的一个词，不带标点；不能含有上面任何一个词里的任何一个汉字；不能用谐音、字形、拆字。${rejected.length ? '\n这些已被判违规，别再用：' + rejected.join('；') : ''}
 只输出 JSON：{"options":[{"clue":"线索","targets":["己方词"],"whys":{"己方词":"12 字以内，俏皮地说明为什么"},"fun":1到5}]}`;
   }
@@ -248,10 +290,10 @@ ${word ? `队友问你：「${word}」行不行？给出态度和理由。` : '�
 一到两句，40 字以内，带上性格，像朋友打牌时说话。只输出这句话。`;
   const text = (x, n) => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, n) : '', arr = x => Array.isArray(x) ? x : [];
 
-  async function claudeClue(ask, v, level, check, { who, recent = [] } = {}) {
+  async function claudeClue(ask, v, level, check, { who, recent = [], likes = '' } = {}) {
     const rejected = [];
     for (let k = 0; k < 2; k++) {
-      const r = await ask.json(cluePrompt({ ...v, used: v.used.concat(recent) }, level, who, rejected)), opts = [];
+      const r = await ask.json(cluePrompt({ ...v, used: v.used.concat(recent) }, level, who, rejected, likes)), opts = [];
       for (const o of arr(r?.options)) {
         const w = text(o?.clue, 20), bad = check(w), targets = [...new Set(arr(o?.targets))].filter(t => v.mine.includes(t));
         if (bad) { if (w) rejected.push(bad); continue; }

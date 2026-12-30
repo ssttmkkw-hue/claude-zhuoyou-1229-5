@@ -8,7 +8,7 @@ const ico = id => `<svg class="ic" aria-hidden="true"><use href="#${id}"/></svg>
 const store = { get: k => { try { return JSON.parse(localStorage.getItem('cilian.' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('cilian.' + k, JSON.stringify(v)); } catch {} } };
 const PACE = { slow: 1.6, normal: 1, fast: .45 };
 const DEF = { red: ['gui', 'you', 'ta'], blue: ['huan', 'ying', 'mao'] };
-const set = { cast: DEF, size: 'full', level: 'normal', engine: 'claude', pace: 'normal', first: 'red', sound: true, ...store.get('set') };
+const set = { cast: DEF, size: 'full', level: 'normal', likes: '', engine: 'claude', pace: 'normal', first: 'red', sound: true, ...store.get('set') };
 if (!okCast(set.cast)) set.cast = clone(DEF);
 function okCast(c) { const a = c && c.red && c.blue && [...c.red, ...c.blue]; return !!a && a.length === 6 && new Set(a).size === 6 && a.every(x => x === 'you' || CASTBY[x]); }
 let rec = { win: 0, lose: 0, streak: 0, ...store.get('rec') }, recent = store.get('recent') || [];
@@ -51,7 +51,7 @@ const HOT = { red: ['you', 'you', null], blue: ['you', 'you', null] };
 
 function start(c, hot) {
   const first = set.first === 'random' ? undefined : set.first;
-  G = AI.deal(E, { pool: Lex.words, size: set.size, seats: seatsOf(c), first, avoid: store.get('last') || [] });
+  G = AI.deal(E, { pool: Lex.words, size: set.size, seats: seatsOf(c), first, likes: set.likes, avoid: store.get('last') || [] });
   Object.assign(G, { cast: clone(c), hot: !!hot, feed: [], plan: null, asked: 0 });
   store.set('last', G.cards.map(x => x.w)); store.set('seen', 1);
   view = 'game'; reset(); const m = myTeam(); say('sys', m ? `你在${TEAM[m].name}，要找齐 ${E.left(G, m)} 个词，对方 ${E.left(G, E.other(m))} 个。${m === G.first ? '你们先来。' : '对方先来。'}` : `${TEAM[G.first].name}先手，要找 ${E.left(G, G.first)} 个词，对方 ${E.left(G, E.other(G.first))} 个。`); go();
@@ -77,7 +77,7 @@ const fits = c => c && !check(c.w) && c.targets.every(t => G.cards.some(x => x.w
 function prepare() {
   const t = E.other(G.turn);
   if (!useClaude() || G.phase !== 'guess' || human(t, 'spy') || pre?.round === G.round + 1) return;
-  pre = { round: G.round + 1, p: AI.claudeClue(ask, E.spyView(G, t), set.level, w => check(w, t), { who: spyOf(t), recent }).catch(() => null) };
+  pre = { round: G.round + 1, p: AI.claudeClue(ask, E.spyView(G, t), set.level, w => check(w, t), { who: spyOf(t), recent, likes: set.likes }).catch(() => null) };
 }
 async function go() {
   const me = ++run, live = () => me === run; save();
@@ -88,7 +88,7 @@ async function go() {
   render();
   try {
     if (role === 'spy') {
-      const wait = beat(1500, live), opt = { who: spyOf(t), recent }; let c = null;
+      const wait = beat(1500, live), opt = { who: spyOf(t), recent, likes: set.likes }; let c = null;
       if (useClaude()) {
         if (pre?.round === G.round) { c = await pre.p; if (!fits(c)) c = null; }
         c ||= await AI.claudeClue(ask, E.spyView(G), set.level, check, opt);
@@ -260,7 +260,7 @@ function seatBody() {
 }
 const fsOk = () => document.fullscreenEnabled || document.webkitFullscreenEnabled;
 function settingsBody() {
-  return `<h2>设置</h2><div class="opts s"><label>AI 大脑</label>${seg('engine', [['claude', 'Claude'], ['local', '内置']], 'AI 大脑')}<label>难度</label>${seg('level', LEVELS, '难度')}<label>节奏</label>${seg('pace', [['slow', '慢'], ['normal', '适中'], ['fast', '快']], '节奏')}<label>声音</label><div class="seg"><button data-set="sound" data-v="1" aria-pressed="${!!set.sound}">开</button><button data-set="sound" data-v="" aria-pressed="${!set.sound}">关</button></div></div>
+  return `<h2>设置</h2><div class="opts s"><label>AI 大脑</label>${seg('engine', [['claude', 'Claude'], ['local', '内置']], 'AI 大脑')}<label>难度</label>${seg('level', LEVELS, '难度')}<label>线索</label>${seg('likes', [['', '综合'], ['活', '生活'], ['影', '影视'], ['典', '历史']], '线索偏好')}<label>节奏</label>${seg('pace', [['slow', '慢'], ['normal', '适中'], ['fast', '快']], '节奏')}<label>声音</label><div class="seg"><button data-set="sound" data-v="1" aria-pressed="${!!set.sound}">开</button><button data-set="sound" data-v="" aria-pressed="${!set.sound}">关</button></div></div>
     <p class="note">${set.engine === 'local' ? '内置 AI 反应快，不用额度。你出线索时，它只认识词典里的词。' : sample === null ? '这里连不上 Claude，会自动用内置 AI。' : 'Claude 听得懂任何线索，用的是打开页面的人自己的额度。'}</p>
     <div class="row">${fsOk() ? '<button data-do="full">全屏</button>' : ''}<button data-do="hot">一台设备多人玩</button></div>`;
 }
@@ -297,7 +297,7 @@ const CLICK = {
   retry() { aiErr = null; go(); }, pause() { paused = !paused; sel = null; go(); }, key() { showKey = !showKey; render(); }, rush() { rush = true; render(); },
   toLocal() { aiErr = null; set.engine = 'local'; if (G.phase === 'guess' && human(G.turn, 'spy') && !AI.knows(G.clue.w)) { if (E.canVoid(G)) { draft = { ...G.clue }; err = `内置 AI 不认识「${G.clue.w}」，换一个吧。`; E.retractClue(G); } else { E.endTurn(G); } } go(); },
   less() { draft.n--; err = hint = ''; render(); }, more() { draft.n++; err = hint = ''; render(); },
-  idea() { err = hint = tip = ''; ideas = AI.ideas(E.spyView(G), check, marks.length ? marks : null, recent); render(); },
+  idea() { err = hint = tip = ''; ideas = AI.ideas(E.spyView(G), check, marks.length ? marks : null, recent, set.likes); render(); },
   async askMate() {
     const t = G.turn, who = mates(t)[0], w = sel === null ? '' : G.cards[sel].w, v = E.guessView(G), r = G.round, me = run; asking = true; G.asked = r; if (w) say('sys', `你问：「${w}」行吗？`); render(); let x;
     try { x = useClaude() ? await AI.claudeAsk(ask, v, set.level, who, w) : (await nap(600), AI.localAsk(v, set.level, who, w)); } catch { x = AI.localAsk(v, set.level, who, w); }

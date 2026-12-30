@@ -35,6 +35,12 @@ t('补猜提示：旧线索补上之后不再提醒，拿不准就不报个数',
   const g = mk(); E.giveClue(g, { w: W, n: 1 }); E.pick(g, idx(g, g.turn)); E.pick(g, idx(g, g.turn)); const v = E.guessView(g); // 换边后再看
   E.giveClue(g, { w: W + 'x', n: 1 }); E.pick(g, idx(g, 'neutral')); const r = E.guessView(g).past[0]; assert.equal(r.hits, 1); assert(r.picks[1].bonus && r.picks[1].own);
 });
+t('出线索：至少一个一听就懂，牵强的不连；会按偏好选题', () => {
+  const lines = require('../rates.js').RATES.trim().split('\n'); assert.equal(lines.length, 280); for (const l of lines) assert.equal(l.split('|').length, 5, l);
+  const { Themes: T } = require('../themes.js'); let film = 0, plain = 0;
+  for (let i = 0; i < 60; i++) { const likes = i % 2 ? '影' : '', g = AI.deal(E, { pool: L.words, size: 'full', likes, seats: { red: ai, blue: ai } }), c = AI.localClue(E.spyView(g), 'normal', w => E.checkClue(g, w), { who: 'gui', likes }), s = c.targets.map(w => AI.assoc(c.w).get(w)); assert(Math.min(...s) >= .7 && Math.max(...s) >= .95, c.w + c.targets); if (T.by.get(c.w)?.taste === '影') likes ? film++ : plain++; }
+  assert(film > plain, film + ' ' + plain);
+});
 (async () => {
   const g = mk(), v = E.spyView(g), check = w => E.checkClue(g, w), [a, b] = v.mine; let calls = 0;
   const ask = { json: async p => { calls++; return /模拟|互不相干/.test(p) ? { answers: [[v.death[0]], [a, b]] } : { options: [{ clue: '嘿嘿', targets: [a, b], fun: 5 }, { clue: '哎呀', targets: [a, b], fun: 1 }, { clue: a, targets: [a] }] }; } };
