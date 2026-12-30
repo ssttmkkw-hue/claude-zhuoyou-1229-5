@@ -36,7 +36,7 @@ const Engine = (() => {
     for (const c of g.cards) {
       if (c.open) continue;
       if (w.includes(c.w)) return no('board', `「${c.w}」就在棋盘上，不能直接用。`);
-      const same = [...w].find(x => c.w.includes(x));
+      const same = [...w].find(x => c.w.includes(x) && !(x === '子' && c.w.length > 1 && c.w.endsWith(x))); // 词尾的“子”没有意思，不算同字
       if (same) { char ||= no('char', `「${same}」字出现在棋盘上的「${c.w}」里，不能用字形提示。`); continue; }
       if (py) {
         const a = py(w), b = py(c.w), k = Math.min(a.length, b.length);
@@ -80,9 +80,10 @@ const Engine = (() => {
   function endTurn(g) { if (!canEnd(g)) throw Error('至少先翻一个词'); g.events.push({ t: 'end', team: g.turn, round: g.round }); pass(g); }
   // 非法线索（拆字等机器判不出的情况）：翻词前可判无效，本轮作废
   const canVoid = g => g.phase === 'guess' && g.picks === 0;
-  function voidClue(g) { if (!canVoid(g)) throw Error('已经开始翻词，不能再判无效'); g.events.push({ t: 'void', team: g.turn, round: g.round }); pass(g); if (g.rules === 'strict') g.phase = 'cover'; }
+  function voidClue(g) { if (!canVoid(g)) throw Error('已经开始翻词，不能再判无效'); g.events.push({ t: 'void', team: g.turn, round: g.round }); pass(g); if (g.rules === 'strict') punish(g); }
+  const punish = g => { if (left(g, g.turn) > 1) g.phase = 'cover'; }; // 只剩最后一个就不盖了：胜负要自己翻出来
   // 严格规则：违规线索不给机会改，本轮作废，对方线索方多盖一张自己的词，再正常出线索
-  function foul(g, w) { if (g.phase !== 'clue') throw Error('现在不是出线索的时候'); g.events.push({ t: 'foul', team: g.turn, round: g.round, w }); pass(g); g.phase = 'cover'; }
+  function foul(g, w) { if (g.phase !== 'clue') throw Error('现在不是出线索的时候'); g.events.push({ t: 'foul', team: g.turn, round: g.round, w }); pass(g); punish(g); }
   function cover(g, i) {
     const c = g.cards[i]; if (g.phase !== 'cover' || !c || c.open || c.o !== g.turn) throw Error('只能盖自己队没翻开的词');
     c.open = true; g.events.push({ t: 'cover', team: g.turn, round: g.round, i, w: c.w, o: c.o }); g.phase = 'clue'; if (!left(g, g.turn)) win(g, g.turn, 'all');
