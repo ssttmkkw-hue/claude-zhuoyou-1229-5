@@ -82,7 +82,7 @@ const Engine = (() => {
   // 信息隔离：AI 只能拿到自己角色该看到的内容
   function spyView(g, me = g.turn) {
     const of = o => g.cards.filter(c => !c.open && c.o === o).map(c => c.w);
-    return { mine: of(me), theirs: of(other(me)), neutral: of('neutral'), death: of('death'), used: g.events.filter(e => e.t === 'clue' && e.team === me).map(e => e.w) };
+    return { mine: of(me), theirs: of(other(me)), neutral: of('neutral'), death: of('death'), used: g.events.filter(e => e.t === 'clue' && e.team === me).map(e => e.w), board: g.cards.map(c => c.w) };
   }
   function guessView(g) {
     const rounds = [];
