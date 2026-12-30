@@ -1,5 +1,5 @@
 // node test/run.js
-const assert = require('assert'), L = require('../words.js'), E = require('../engine.js'), AI = require('../ai.js'), { Themes } = require('../themes.js'), { CAST } = require('../cast.js');
+const assert = require('assert'), L = require('../words.js'), E = require('../engine.js'), AI = require('../ai.js'), { Themes } = require('../themes.js'), { CAST, CASTBY: C2 } = require('../cast.js');
 const ai = { spy: 'ai', guess: 'ai' }, mk = (size = 'full') => E.newGame({ pool: L.words, size, seats: { red: ai, blue: ai } });
 const idx = (g, o) => g.cards.findIndex(c => c.o === o && !c.open);
 let n = 0; const t = (name, f) => { f(); n++; console.log('ok ', name); };
@@ -18,7 +18,7 @@ t('猜词方视图不泄露归属和线索方意图', () => { const g = mk(); E.
 t('每个词至少 3 条联想', () => { const thin = [...L.links].filter(([, c]) => c.length < 3).map(([w, c]) => w + c.length); console.log('    词数', L.words.length, '概念', L.concepts.length, '联想不足:', thin.join(' ')); assert.equal(thin.length, 0); });
 
 t('线索库：词都在词库里、不与自己的词撞字、不重名', () => { const seen = new Set(); for (const x of Themes.list) { assert(!seen.has(x.clue), '重复 ' + x.clue); seen.add(x.clue); assert(x.w.size >= 3, '太少 ' + x.clue); for (const [w] of x.w) { assert(L.links.has(w), x.clue + ' 未收录 ' + w); assert(![...x.clue].some(c => w.includes(c)), x.clue + ' 撞字 ' + w); assert(x.why.get(w), '缺理由 ' + x.clue + w); } } console.log('    有梗线索', Themes.list.length, '条，理由', Themes.list.reduce((a, x) => a + x.w.size, 0), '句'); });
-t('角色台词齐全', () => { for (const c of CAST) for (const k of ['give', 'first', 'more', 'doubt', 'hit', 'miss', 'taunt', 'win', 'lose', 'wild', 'nod', 'yes', 'maybe', 'no', 'stop', 'solo', 'done']) assert(c.say[k]?.length, c.n + k); });
+t('角色台词齐全', () => { for (const c of CAST) for (const k of ['give', 'first', 'more', 'doubt', 'hit', 'miss', 'taunt', 'win', 'lose', 'wild', 'nod', 'yes', 'maybe', 'no', 'stop', 'solo', 'swap', 'yield', 'hold', 'lost', 'torn', 'last', 'done']) assert(c.say[k]?.length, c.n + k); });
 t('台词反复说也不会断', () => { const { line } = require('../cast.js'); for (const c of CAST) for (const k in c.say) for (let i = 0; i < 12; i++) assert(line(c.id, k, { w: '词' })); });
 t('发牌：牌数对、不重复、不撞字', () => { for (const [size, c] of Object.entries(E.SIZES)) for (let i = 0; i < 150; i++) { const g = AI.deal(E, { pool: L.words, size, seats: { red: ai, blue: ai } }), ws = g.cards.map(c => c.w), s = ws.join(''); assert.equal(new Set(ws).size, ws.length); assert.equal(E.left(g, g.first), c.first); assert(s.length - new Set(s).size <= 1, s); } });
 t('联想资料：每个词都有说法，每条普通线索都有理由', () => { const { TIES, WHYS } = require('../facts.js'), ks = new Set(TIES.trim().split('\n').map(l => l.slice(0, l.indexOf(':')))); for (const w of L.words) assert(ks.has(w), w); assert.equal(WHYS.trim().split('\n').length, L.concepts.length); for (const c of L.concepts) for (const w of c.w.keys()) assert(AI.reason(c.names[0], w), c.names[0] + w); });
@@ -36,7 +36,7 @@ t('补猜提示：旧线索补上之后不再提醒，拿不准就不报个数',
   clue(g, 1); E.pick(g, idx(g, 'neutral')); const r = E.guessView(g).past[0]; assert.equal(r.hits, 1); assert(r.picks[1].bonus && r.picks[1].own);
 });
 t('出线索：至少一个一听就懂，牵强的不连；会按偏好选题', () => {
-  const lines = require('../rates.js').RATES.trim().split('\n'); assert.equal(lines.length, 280); for (const l of lines) assert.equal(l.split('|').length, 5, l);
+  const lines = require('../rates.js').RATES.trim().split('\n'); assert(lines.length > 500); for (const l of lines) assert.equal(l.split('|').length, 5, l);
   const { Themes: T } = require('../themes.js'); let film = 0, plain = 0;
   for (let i = 0; i < 60; i++) { const likes = i % 2 ? '影' : '', g = AI.deal(E, { pool: L.words, size: 'full', likes, seats: { red: ai, blue: ai } }), c = AI.localClue(E.spyView(g), 'normal', w => E.checkClue(g, w), { who: 'gui', likes }), s = c.targets.map(w => AI.assoc(c.w).get(w)); assert(Math.min(...s) >= .7 && Math.max(...s) >= .95, c.w + c.targets); if (T.by.get(c.w)?.taste === '影') likes ? film++ : plain++; }
   assert(film > plain, film + ' ' + plain);
@@ -57,6 +57,10 @@ t('问队友：几个词都像时说拿不准，不替玩家拍板', () => { con
 t('队友的理由贴着线索说，且不照念出题人的', () => { const ls = require('../voice.js').VOICE.trim().split('\n'); let n = 0; for (const l of ls) { const [c, ws] = l.split('|'); for (const p of ws.split(' ; ')) { const [w, y] = p.split('='); n++; assert(L.words.includes(w) && y, c + w); assert.notEqual(y, AI.reason(c, w), c + w); } } assert(n > 1400); });
 t('词尾的“子”不算同字；严格规则下对方只剩一个就不再多盖', () => { const g = mk(); g.cards[0].w = '猴子'; g.cards[0].open = false; const others = g.cards.slice(1); others.forEach(c => { if (/[肚大]/.test(c.w)) c.open = true; }); assert.notEqual(E.clueIssue(g, '肚子大')?.msg.includes('猴子'), true); g.rules = 'strict'; const b = E.other(g.turn); let k = 0; g.cards.forEach(c => { if (c.o === b) c.open = k++ > 0; }); E.foul(g, 'x'); assert.equal(g.phase, 'clue'); assert.equal(g.turn, b); });
 t('没听懂线索：先补旧线索，不碰对方线索里的词，两个人都说话', () => { const v = { words: ['裁判', '月亮', '猫头鹰', '法院'], clue: { w: '乌鲁鲁', n: 2 }, hits: 0, picks: 0, left: 3, theirLeft: 3, now: [], past: [{ mine: true, w: '规则', n: 2, hits: 1, picks: [{ w: '考试', hit: true, own: true }] }] }; assert(!AI.lands('乌鲁鲁', v.words) && AI.lands('规则', v.words)); for (let i = 0; i < 20; i++) { const r = AI.localGuess(v, 'normal', ['ta', 'mao']); assert(['裁判', '法院'].includes(r.picks[0].w), r.picks[0].w); assert(r.picks[0].why.includes('规则')); assert(r.talk.length <= 2); } });
+t('商量会争：先报词再争，争赢才换，报的词和翻的词对得上', () => { const all = CAST.map(c => c.id); let won = 0, held = 0;
+  for (let i = 0; i < 400; i++) { const g = AI.deal(E, { pool: L.words, size: 'full', seats: { red: ai, blue: ai } }), c = AI.localClue(E.spyView(g), 'normal', w => E.checkClue(g, w), { who: 'gui' }); E.giveClue(g, c); const who = [all[i % 8], all[(i + 3) % 8]], r = AI.localGuess(E.guessView(g), 'normal', who), T = r.talk.map(x => x.text); for (const p of r.picks) assert(T.some(x => x.includes(`「${p.w}」`)), p.w + T);
+    const k = T.findIndex((x, j) => C2[r.talk[j].who].say.swap.some(y => x.startsWith(y.split('{w}')[0]) && x.includes(y.split('{w}')[1]))); if (k < 0) continue; assert(k > 0, T.join()); const w = T[k].match(/「(.+?)」/)[1]; r.picks.some(p => p.w === w) ? won++ : held++; }
+  assert(won > 5 && held > 5, won + ' ' + held); });
 (async () => {
   const g = mk(), v = E.spyView(g), check = w => E.checkClue(g, w), [a, b] = v.mine; let calls = 0;
   const ask = { json: async p => { calls++; return /模拟|互不相干/.test(p) ? { answers: [[v.death[0]], [a, b]] } : { options: [{ clue: '嘿嘿', targets: [a, b], fun: 5 }, { clue: '哎呀', targets: [a, b], fun: 1 }, { clue: a, targets: [a] }] }; } };

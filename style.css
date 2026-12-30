@@ -114,9 +114,15 @@ dialog h2{font-size:23px;padding-right:48px;line-height:1.3}.x{position:absolute
 /* 宽屏：棋盘在左，讨论和按钮在右 */
 @media(min-width:900px) and (min-height:560px){
  #app.v-game{max-width:1180px}.game .hud,.game .band{grid-column:1/-1}.game>.board{max-height:none;grid-row:3/5;padding:20px}
- .game,.game.spy,.game.end{grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:auto auto minmax(0,1fr) auto}.game .pane{grid-column:2;grid-row:3}.game .bar{grid-column:2;grid-row:4;flex-wrap:wrap}.game .band{border-radius:14px}
+ .game,.game.spy,.game.end,.game.solo{grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:auto auto minmax(0,1fr) auto}.game .pane{grid-column:2;grid-row:3}.game .bar{grid-column:2;grid-row:4;flex-wrap:wrap}.game .band{border-radius:14px}
  dialog{margin:auto;border-radius:22px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 .ideas .nb,.nb{white-space:nowrap;color:inherit;font-size:inherit}
+.top{display:flex;align-items:center;gap:8px;padding:6px 12px 0 0}.top .mem{flex:1;min-width:0;padding-top:0}.top button{min-height:44px;padding:4px 18px;flex:none}
+.game.solo .feed{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+.tag{font-style:normal;display:block;font-weight:500}
+.replay{grid-template-rows:26px 18px;row-gap:0}.replay button{grid-row:1/3}.replay #next{grid-column:3}.replay input{grid-area:1/2;height:26px}.replay .at{grid-area:2/2;font-size:13px;line-height:18px}
+.feed.over{padding-block:8px}.feed.over .award{padding:5px 10px}.feed.over .award .av{width:38px;height:38px}
+@media(max-width:400px){.cl b.zm{font-size:18px;padding-inline:9px}.st{max-width:7.2em}}
