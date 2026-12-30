@@ -1,0 +1,28 @@
+// node test/run.js
+const assert = require('assert'), L = require('../words.js'), E = require('../engine.js'), AI = require('../ai.js'), { Themes } = require('../themes.js'), { CAST } = require('../cast.js');
+const ai = { spy: 'ai', guess: 'ai' }, mk = (size = 'full') => E.newGame({ pool: L.words, size, seats: { red: ai, blue: ai } });
+const idx = (g, o) => g.cards.findIndex(c => c.o === o && !c.open);
+let n = 0; const t = (name, f) => { f(); n++; console.log('ok ', name); };
+const W = '一个生造词'; // 不在棋盘词里
+const clue = (g, k) => { g.cards.forEach((c, i) => c.w = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天地玄'[i]); E.giveClue(g, { w: W + g.events.length, n: k }); };
+
+t('发牌数量与先手多一', () => { for (const [s, c] of Object.entries(E.SIZES)) for (let i = 0; i < 300; i++) { const g = mk(s); assert.equal(E.left(g, g.first), c.first); assert.equal(E.left(g, E.other(g.first)), c.second); assert.equal(g.cards.filter(x => x.o === 'death').length, 1); assert.equal(g.cards.length, c.cols ** 2); const ch = g.cards.flatMap(x => [...new Set(x.w)]); assert.equal(new Set(ch).size, ch.length); } });
+t('翻错换边，翻到致命词落败', () => { for (const o of ['neutral', 'other']) { const g = mk(), me = g.turn; clue(g, 2); E.pick(g, idx(g, o === 'other' ? E.other(me) : o)); assert.equal(g.turn, E.other(me)); assert.equal(g.phase, 'clue'); } const g = mk(), me = g.turn; clue(g, 1); E.pick(g, idx(g, 'death')); assert.equal(g.winner, E.other(me)); });
+t('猜满数量后恰好一次额外机会', () => { const g = mk(), me = g.turn; clue(g, 2); E.pick(g, idx(g, me)); assert(!E.isBonus(g)); E.pick(g, idx(g, me)); assert(E.isBonus(g)); E.pick(g, idx(g, me)); assert.equal(g.turn, E.other(me)); });
+t('至少翻一个才能结束', () => { const g = mk(); clue(g, 2); assert.throws(() => E.endTurn(g)); E.pick(g, idx(g, g.turn)); E.endTurn(g); assert.equal(g.phase, 'clue'); });
+t('找齐获胜；替对方翻完最后一个则对方获胜', () => { let g = mk(), me = g.turn; clue(g, 9); while (g.phase !== 'over') E.pick(g, idx(g, me)); assert.equal(g.winner, me); g = mk(); me = g.turn; g.cards.filter(c => c.o === E.other(me)).slice(1).forEach(c => c.open = true); clue(g, 1); E.pick(g, idx(g, E.other(me))); assert.equal(g.winner, E.other(me)); });
+t('线索校验', () => { const g = mk(); g.cards.forEach((c, i) => c.w = '甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥天地玄'[i]); g.cards[0].w = '月亮'; g.cards[1].w = '公鸡'; g.cards[1].open = true; const py = s => ({ 月亮: ['yue', 'liang'], 悦亮: ['yue', 'liang'], 阅两: ['yue', 'liang'] }[s] || [...s]);
+  for (const bad of ['', '月亮', '月色', '两 个', '好，坏', '九个字的线索词太长']) assert(E.checkClue(g, bad, py), bad); assert(/同音/.test(E.checkClue(g, '阅两', py))); assert(!E.checkClue(g, '鸡毛', py)); assert.throws(() => E.giveClue(g, { w: '嘿嘿', n: 0 })); assert.throws(() => E.giveClue(g, { w: '嘿嘿', n: 10 })); });
+t('判无效与收回', () => { let g = mk(), me = g.turn; clue(g, 1); E.voidClue(g); assert.equal(g.turn, E.other(me)); g = mk(); me = g.turn; clue(g, 1); E.retractClue(g); assert.equal(g.turn, me); assert.equal(g.events.length, 0); });
+t('猜词方视图不泄露归属和线索方意图', () => { const g = mk(); E.giveClue(g, { w: '嘿嘿', n: 2, targets: ['SECRET'], whys: { x: 'SECRET' } }); const s = JSON.stringify(E.guessView(g)) + AI.guessPrompt(E.guessView(g), 'hard', ['mao', 'gui']) + AI.askPrompt(E.guessView(g), 'hard', 'mao', ''); assert(!/SECRET|death|neutral|"o"/.test(s)); });
+t('每个词至少 3 条联想', () => { const thin = [...L.links].filter(([, c]) => c.length < 3).map(([w, c]) => w + c.length); console.log('    词数', L.words.length, '概念', L.concepts.length, '联想不足:', thin.join(' ')); assert.equal(thin.length, 0); });
+
+t('线索库：词都在词库里、不与自己的词撞字、不重名', () => { const seen = new Set(); for (const x of Themes.list) { assert(!seen.has(x.clue), '重复 ' + x.clue); seen.add(x.clue); assert(x.w.size >= 3, '太少 ' + x.clue); for (const [w] of x.w) { assert(L.links.has(w), x.clue + ' 未收录 ' + w); assert(![...x.clue].some(c => w.includes(c)), x.clue + ' 撞字 ' + w); assert(x.why.get(w), '缺理由 ' + x.clue + w); } } console.log('    有梗线索', Themes.list.length, '条，理由', Themes.list.reduce((a, x) => a + x.w.size, 0), '句'); });
+t('角色台词齐全', () => { for (const c of CAST) for (const k of ['give', 'first', 'more', 'doubt', 'hit', 'miss', 'taunt', 'win', 'lose']) assert(c.say[k]?.length, c.n + k); });
+(async () => {
+  const g = mk(), v = E.spyView(g), check = w => E.checkClue(g, w), [a, b] = v.mine; let calls = 0;
+  const ask = { json: async p => { calls++; return /模拟|互不相干/.test(p) ? { answers: [[v.death[0]], [a, b]] } : { options: [{ clue: '嘿嘿', targets: [a, b], fun: 5 }, { clue: '哎呀', targets: [a, b], fun: 1 }, { clue: a, targets: [a] }] }; } };
+  const r = await AI.claudeClue(ask, v, 'normal', check, { who: 'mao' }); assert.equal(r.w, '哎呀'); assert.equal(calls, 2); n++; console.log('ok  Claude 出题：模拟队友会踩雷的那条被淘汰');
+  await assert.rejects(AI.claudeClue({ json: async () => { throw { code: 'rate_limited' }; } }, v, 'normal', check, {})); n++;
+  console.log(n + ' 组通过');
+})();

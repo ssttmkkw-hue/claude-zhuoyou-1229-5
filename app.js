@@ -1,0 +1,338 @@
+// 界面与流程。规则在 engine.js，AI 在 ai.js，角色在 cast.js。
+{
+const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#sheet');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const E = Engine, { face } = FACE, clone = x => JSON.parse(JSON.stringify(x));
+const TEAM = { red: { name: '红狐队', ico: 'fox' }, blue: { name: '蓝鲸队', ico: 'whale' } }, OWNER = { red: '红狐', blue: '蓝鲸', neutral: '中立', death: '致命' };
+const ico = id => `<svg class="ic" aria-hidden="true"><use href="#${id}"/></svg>`;
+const store = { get: k => { try { return JSON.parse(localStorage.getItem('cilian.' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('cilian.' + k, JSON.stringify(v)); } catch {} } };
+const PACE = { slow: 1.6, normal: 1, fast: .45 };
+const DEF = { red: ['gui', 'you', 'ta'], blue: ['huan', 'ying', 'mao'] };
+const set = { cast: DEF, size: 'full', level: 'normal', engine: 'claude', pace: 'normal', first: 'red', sound: true, ...store.get('set') };
+if (!okCast(set.cast)) set.cast = clone(DEF);
+function okCast(c) { const a = c && c.red && c.blue && [...c.red, ...c.blue]; return !!a && a.length === 6 && new Set(a).size === 6 && a.every(x => x === 'you' || CASTBY[x]); }
+let rec = { win: 0, lose: 0, streak: 0, ...store.get('rec') }, recent = store.get('recent') || [];
+
+let G = null, view = 'home', sheet = null, sel = null, marks = [], draft = { w: '', n: 1 }, ideas = null, err = '', aiErr = null;
+let paused = false, showKey = true, acked = false, busy = false, rush = false, step = null, flip = -1, run = 0, pre = null, asking = false, seatAt = null, tutPage = 0, tut = {};
+
+// ---------- Claude ----------
+let sample, sampleReady = false; const claude = self.claude;
+if (claude?.use) claude.use('sample').then(s => { sample = s; }, () => { sample = null; }).finally(() => { sampleReady = true; if (sheet === 'settings') openSheet('settings'); }); else { sample = null; sampleReady = true; }
+const useClaude = () => set.engine === 'claude' && sample !== null;
+const nap = ms => new Promise(r => setTimeout(r, ms));
+async function call(f) {
+  for (let i = 0; !sampleReady && i < 80; i++) await nap(100);
+  if (!sample) throw { code: 'unavailable' };
+  return Promise.race([f(sample), nap(75000).then(() => { throw { code: 'timeout' }; })]);
+}
+const ask = { json: p => call(s => s.json(p, { cache: false })), text: p => call(async s => (await s(p, { cache: false })).text) };
+const AIERR = { unavailable: '这里连不上 Claude。', not_granted: '没有获得使用 Claude 的许可。', rate_limited: 'Claude 的额度暂时到上限了。', bad_answer: 'Claude 这次没给出有效的词。', timeout: 'Claude 想得太久了。' };
+const py = w => self.pinyinPro.pinyin(w, { toneType: 'none', type: 'array' }), pyf = () => self.pinyinPro && py;
+const check = (w, team) => E.checkClue(G, w, pyf(), team);
+
+// ---------- 声音 ----------
+let ac = null;
+function tone(list) {
+  if (!set.sound) return;
+  try { ac ||= new (self.AudioContext || self.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); let t = ac.currentTime;
+    for (const [f, d, type = 'triangle', v = .12] of list) { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d); t += d * .7; } } catch {}
+}
+const SND = { tap: [[520, .05, 'sine', .05]], clue: [[392, .1], [587, .16]], hit: [[523, .1], [659, .1], [784, .18]], miss: [[262, .14], [196, .26]], death: [[160, .2, 'sawtooth', .1], [110, .3, 'sawtooth', .1], [70, .6, 'sawtooth', .1]], win: [[523, .13], [659, .13], [784, .13], [1047, .4]], lose: [[392, .18], [330, .18], [262, .4]] };
+
+// ---------- 座位 ----------
+const cast = t => G.cast[t], spyOf = t => cast(t)[0], guessers = t => cast(t).slice(1).filter(Boolean), mates = t => guessers(t).filter(x => x !== 'you');
+const name = id => CASTBY[id]?.n || (G?.hot ? '玩家' : '你');
+const human = (t, r) => G.seats[t][r] === 'human', anyHuman = r => human('red', r) || human('blue', r), watching = () => !anyHuman('spy') && !anyHuman('guess');
+const myTeam = () => G.hot ? null : ['red', 'blue'].find(t => cast(t).includes('you')) || null;
+const seatsOf = c => ({ red: { spy: c.red[0] === 'you' ? 'human' : 'ai', guess: c.red.slice(1).includes('you') ? 'human' : 'ai' }, blue: { spy: c.blue[0] === 'you' ? 'human' : 'ai', guess: c.blue.slice(1).includes('you') ? 'human' : 'ai' } });
+const WATCH = () => { const c = clone(set.cast), used = [...c.red, ...c.blue]; for (const t of ['red', 'blue']) c[t] = c[t].map(x => x === 'you' ? CAST.find(k => !used.includes(k.id)).id : x); return c; };
+const HOT = { red: ['you', 'you', null], blue: ['you', 'you', null] };
+
+function start(c, hot) {
+  const first = set.first === 'random' ? undefined : set.first;
+  G = AI.deal(E, { pool: Lex.words, size: set.size, seats: seatsOf(c), first, avoid: store.get('last') || [] });
+  Object.assign(G, { cast: clone(c), hot: !!hot, feed: [], plan: null, asked: 0 });
+  store.set('last', G.cards.map(x => x.w)); store.set('seen', 1);
+  view = 'game'; reset(); say('sys', `${TEAM[G.first].name}先手，要找 ${E.left(G, G.first)} 个词，对方 ${E.left(G, E.other(G.first))} 个。`); go();
+}
+function reset() { run++; sel = null; marks = []; draft = { w: '', n: 1 }; ideas = null; err = ''; aiErr = null; acked = false; busy = false; rush = false; step = null; flip = -1; paused = false; pre = null; asking = false; closeSheet(); }
+const save = () => { store.set('game', G); store.set('set', set); };
+const say = (k, text, x = {}) => { if (text) { G.feed.push({ k, text, round: G.round, ...x }); } };
+const speak = (who, kind, team) => { if (CASTBY[who]) say('say', line(who, kind), { who, team }); };
+
+// 谁能看到归属：没有真人在猜词时可以一直看；否则只给确认接过设备的线索方
+function keyVisible() {
+  if (G.phase === 'over') return true;
+  if (!anyHuman('guess')) return anyHuman('spy') || showKey;
+  return G.phase === 'clue' && human(G.turn, 'spy') && acked;
+}
+const needHandoff = () => G.phase === 'clue' && human(G.turn, 'spy') && anyHuman('guess') && !acked;
+
+// ---------- 流程 ----------
+const beat = async (ms, live) => { const end = ms * PACE[set.pace]; for (let t = 0; t < end && !rush && live(); t += 60) await nap(60); if (rush) await nap(90); return live(); };
+const fits = c => c && !check(c.w) && c.targets.every(t => G.cards.some(x => x.w === t && !x.open)) && c.n <= E.left(G, G.turn);
+// 轮到对方之前，先在后台替对方线索方想好，省掉等待；局面变了就作废重想
+function prepare() {
+  const t = E.other(G.turn);
+  if (!useClaude() || G.phase !== 'guess' || human(t, 'spy') || pre?.round === G.round + 1) return;
+  pre = { round: G.round + 1, p: AI.claudeClue(ask, E.spyView(G, t), set.level, w => check(w, t), { who: spyOf(t), recent }).catch(() => null) };
+}
+async function go() {
+  const me = ++run, live = () => me === run; save();
+  if (!G || view !== 'game' || G.phase === 'over' || paused || aiErr) return render();
+  const t = G.turn, role = G.phase === 'clue' ? 'spy' : 'guess';
+  prepare();
+  if (human(t, role)) { rush = false; return render(); }
+  render();
+  try {
+    if (role === 'spy') {
+      const wait = beat(1500, live), opt = { who: spyOf(t), recent }; let c = null;
+      if (useClaude()) {
+        if (pre?.round === G.round) { c = await pre.p; if (!fits(c)) c = null; }
+        c ||= await AI.claudeClue(ask, E.spyView(G), set.level, check, opt);
+        if (live() && !c) say('sys', 'Claude 没想出合规的线索，这轮由内置 AI 代出。');
+      }
+      c ||= AI.localClue(E.spyView(G), set.level, check, opt);
+      await wait; if (!live()) return;
+      E.giveClue(G, c, pyf()); remember(c.w); G.plan = null; tone(SND.clue);
+      speak(spyOf(t), 'give', t); if (!human(t, 'guess')) rush = false;
+      return go();
+    }
+    // 讨论与翻词。进度存在 G.plan 里，暂停、刷新后接着演，不会重播
+    if (G.plan?.round !== G.round) {
+      const v = E.guessView(G), who = mates(t), r = useClaude() ? await AI.claudeGuess(ask, v, set.level, who) : AI.localGuess(v, set.level, who);
+      if (!live()) return; G.plan = { round: G.round, talk: r.talk, picks: r.picks }; save();
+      if (!await beat(700, live)) return;
+    }
+    const P = G.plan;
+    while (P.talk.length) { const x = P.talk.shift(); say('say', x.text, { who: x.who, team: t }); save(); render(); if (!await beat(900 + x.text.length * 75, live)) return; }
+    const p = P.picks.shift();
+    if (p) {
+      sel = G.cards.findIndex(c => c.w === p.w); render(); if (!await beat(950, live)) return;
+      const r = G.round; reveal(sel, p.why, mates(t)[0]); render();
+      if (!await beat(G.round === r ? 900 : 1700, live)) return;
+    } else { E.endTurn(G); say('sys', '见好就收。'); G.plan = null; render(); if (!await beat(900, live)) return; }
+    if (G.round > P.round) rush = false;
+    go();
+  } catch (e) {
+    if (!live()) return; G.plan = null; pre = null; sel = null; aiErr = AIERR[e?.code] || 'AI 这一步没有成功。'; if (!e?.code) console.error(e); render();
+  }
+}
+function remember(w) { recent = [...recent.filter(x => x !== w), w].slice(-60); store.set('recent', recent); }
+const pickOne = a => a[Math.floor(Math.random() * a.length)];
+function reveal(i, why, who) {
+  const t = G.turn, need = G.clue.n, r = G.round; E.pick(G, i, why); flip = i; sel = null;
+  const e = G.events.at(-1), good = e.o === t, foe = E.other(t), buddy = who || mates(t)[0];
+  say('flip', e.w, { o: e.o, team: t, bonus: e.bonus });
+  if (G.phase === 'over') return finish();
+  tone(good ? SND.hit : SND.miss);
+  if (!good) { speak(buddy, 'miss', t); if (Math.random() < .6) speak(pickOne([spyOf(foe), ...mates(foe)]), 'taunt', foe); }
+  else if (G.hits === need && G.round === r || e.bonus) speak(buddy, 'hit', t);
+  if (G.round !== r) { G.plan = null; acked = false; marks = []; }
+}
+function finish() {
+  const w = G.winner, l = E.other(w), m = myTeam(); G.plan = null; rush = false;
+  speak(pickOne([spyOf(w), ...mates(w)]), 'win', w); speak(pickOne([spyOf(l), ...mates(l)]), 'lose', l);
+  if (m) { if (m === w) { rec.win++; rec.streak++; } else { rec.lose++; rec.streak = 0; } store.set('rec', rec); }
+  tone(G.reason === 'death' ? SND.death : m && m !== w ? SND.lose : SND.win);
+}
+async function humanFlip(i) { // 翻牌前停半拍
+  if (busy) return; busy = true; const me = run; sel = i; render(); await nap(380); busy = false; if (me !== run) return;
+  const r = G.round; reveal(i, ''); save(); render(); if (G.phase !== 'over' && G.round !== r) { const k = run; await nap(1500 * PACE[set.pace]); if (k !== run) return; } go();
+}
+
+// ---------- 画面 ----------
+const seg = (key, opts, label) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, t]) => `<button data-set="${key}" data-v="${v}" id="${key}-${v}" aria-pressed="${set[key] === v}">${t}</button>`).join('')}</div>`;
+const LEVELS = [['easy', '简单'], ['normal', '标准'], ['hard', '困难']];
+function home() {
+  const resume = G && G.phase !== 'over', n = rec.win + rec.lose;
+  return `<div class="home"><div class="poster"><div class="crowd" aria-hidden="true">${['huan', 'gui', 'tu', 'mao', 'xiong', 'ying', 'xiao', 'ta'].map(id => `<svg viewBox="0 0 100 100">${FACE.raw(id)}</svg>`).join('')}</div>
+    <h1 aria-label="词联对抗"><span>词</span><span>联</span><span>对</span><span>抗</span></h1></div>
+    <div class="menu"><p>一个词，连起一串词</p>
+      <button class="main big" id="toLineup">开一局</button>
+      ${resume ? '<button class="big2" id="resume">继续上一局</button>' : ''}
+      <div class="trio"><button id="openTutorial">教程${store.get('seen') ? '' : '<i class="dot"></i>'}</button><button id="watch">看 AI 对战</button><button id="openSettings">设置</button></div>
+      <p class="rec">${n ? `战绩 ${rec.win} 胜 ${rec.lose} 负${rec.streak > 1 ? `，${rec.streak} 连胜` : ''}` : ''}</p></div></div>`;
+}
+function lineup() {
+  const col = t => `<div class="col ${t}"><h2>${ico(TEAM[t].ico)}${TEAM[t].name}</h2>${set.cast[t].map((id, i) => { const c = CASTBY[id]; return `<button class="card${id === 'you' ? ' me' : ''}" data-seat="${t}.${i}" id="seat-${t}-${i}">${face(id, t)}<b>${c ? c.n : '你'}</b><span>${i ? '猜词' : '出线索'}</span><small>${c ? c.d : i ? '听线索，翻词' : '看得见颜色'}</small></button>`; }).join('')}</div>`;
+  return `<div class="lineup"><header class="top"><button id="toHome" class="ghost">返回</button><h1>选座位</h1><button id="openSettings" class="ghost">设置</button></header>
+    <p class="tip">点任何一个座位，自己坐或者换人</p><div class="cols">${col('red')}${col('blue')}</div>
+    <div class="opts"><label>先手</label>${seg('first', [['red', '红狐'], ['blue', '蓝鲸'], ['random', '随机']], '先手')}<label>棋盘</label>${seg('size', [['full', '25 词'], ['quick', '16 词']], '棋盘')}<label>难度</label>${seg('level', LEVELS, '难度')}</div>
+    <button class="main big" id="start">发牌</button></div>`;
+}
+function shown() { // 复盘时按步骤还原棋盘
+  if (G.phase !== 'over' || step === null) return { open: G.cards.map(c => c.open), upto: G.events.length };
+  const s = new Set(G.events.slice(0, step).filter(e => e.t === 'pick').map(e => e.i)); return { open: G.cards.map((_, i) => s.has(i)), upto: step };
+}
+function board() {
+  const key = keyVisible(), { open } = shown(), mine = !busy && !aiErr, guessing = mine && G.phase === 'guess' && human(G.turn, 'guess'), marking = mine && G.phase === 'clue' && human(G.turn, 'spy') && key;
+  return `<div class="board" style="--n:${G.cols}" aria-label="词牌棋盘">${G.cards.map((c, i) => {
+    const known = open[i] || key, can = !open[i] && (guessing || marking && c.o === G.turn), mk = marks.includes(c.w);
+    const cls = ['tile', 'l' + Math.min(4, c.w.length), known && 'k-' + c.o, open[i] && 'open', (i === sel || mk) && 'sel', busy && i === sel && 'hold', i === flip && 'flip'].filter(Boolean).join(' ');
+    const badge = !known ? '' : TEAM[c.o] ? ico(TEAM[c.o].ico) : c.o === 'death' ? ico('skull') : '';
+    return `<button class="${cls}" data-i="${i}" id="tile-${i}" ${can ? '' : 'disabled'} aria-label="${c.w}${known ? '，' + OWNER[c.o] : ''}${open[i] ? '，已翻开' : ''}"${i === sel || mk ? ' aria-pressed="true"' : ''}><span class="word">${c.w}</span>${badge}</button>`;
+  }).join('')}</div>`;
+}
+const THINK = { spy: ['正在给线索系蝴蝶结', '正在和自己打辩论', '正在翻脑子里的旧报纸', '正在假装胸有成竹', '正在把答案藏进茶杯', '正在删掉第八个冷笑话', '正在跟灵感讨价还价'], guess: ['正在交头接耳', '正在翻译队友的脑回路', '正在用眼神投票', '正在怀疑队友是卧底', '正在倒着念第三遍', '正在掰着手指头数'] };
+function band() {
+  const t = G.turn, menu = `<button class="ghost round" id="openMenu" aria-label="菜单">${ico('menu')}</button>`;
+  if (G.phase === 'over') { const w = G.winner, m = myTeam(); return `<div class="band ${w}"><span class="pair">${[...new Set(cast(w).filter(Boolean))].map(x => face(x, w)).join('')}</span><div class="bt"><b>${m ? m === w ? '你们赢了' : '这局输了' : TEAM[w].name + '获胜'}</b><small>${G.reason === 'death' ? `${TEAM[E.other(w)].name}翻到致命词「${G.events.at(-1).w}」` : `${TEAM[w].name}第 ${G.round} 轮全部找齐`}</small></div>${menu}</div>`; }
+  const spy = spyOf(t), idle = THINK[G.phase === 'clue' ? 'spy' : 'guess'], th = idle[G.round % idle.length];
+  if (G.phase === 'clue') return `<div class="band ${t}">${face(spy, t)}<div class="bt"><b>${human(t, 'spy') ? '你来出线索' : name(spy) + '在想线索'}</b><small>${human(t, 'spy') ? '点亮想连的词，再写一个词' : paused ? '已暂停' : th}</small></div>${menu}</div>`;
+  const bonus = E.isBonus(G), pips = Array.from({ length: G.clue.n }, (_, i) => `<i class="${i < G.hits ? 'on' : ''}"></i>`).join('');
+  return `<div class="band ${t}">${face(spy, t)}<div class="cl"><b class="z${G.clue.w.length > 5 ? 's' : ''}">${esc(G.clue.w)}</b><span class="pips" aria-label="共 ${G.clue.n} 个，已中 ${G.hits} 个">${pips}</span></div><small class="st">${human(t, 'guess') ? bonus ? '还能多翻一个' : '等你翻词' : paused ? '已暂停' : th}</small>${menu}</div>`;
+}
+function feed() {
+  if (G.phase === 'over') return result();
+  const l = G.feed.slice(-24);
+  return `<div class="feed" aria-live="polite">${l.map(m => m.k === 'say' ? `<div class="msg ${m.team}">${face(m.who, m.team)}<p><b>${name(m.who)}</b>${esc(m.text)}</p></div>` : m.k === 'flip' ? `<p class="fl"><span class="chip ${m.o}">${m.text}</span>${m.o === m.team ? m.bonus ? '补上了' : '中了' : m.o === 'death' ? '致命词' : m.o === 'neutral' ? '中立词，换边' : '是对方的词，换边'}</p>` : `<p class="fl">${esc(m.text)}</p>`).join('')}${asking ? `<p class="fl">队友在想</p>` : ''}</div>`;
+}
+function awards() {
+  const rs = rounds(), out = [], best = rs.filter(r => r.hits > 1).sort((a, b) => b.hits - a.hits || b.e.n - a.e.n)[0], who = id => id === 'you' ? '你' : name(id);
+  if (best) out.push([spyOf(best.e.team), best.e.team, '最妙线索', `「${best.e.w}」连中 ${best.hits} 个`]);
+  const bad = rs.flatMap(r => r.picks.filter(p => p.o !== r.e.team).map(p => ({ r, p }))).sort((a, b) => (b.p.o === 'death') - (a.p.o === 'death') || (b.p.o !== 'neutral') - (a.p.o !== 'neutral'))[0];
+  if (bad) out.push([bad.r.by, bad.r.e.team, '最大误会', `听到「${bad.r.e.w}」，${who(bad.r.by)}翻了「${bad.p.w}」`]);
+  return out.map(([id, t, h, x]) => `<div class="award ${t}">${face(id, t)}<p><b>${h}</b>${esc(x)}</p></div>`).join('');
+}
+function result() {
+  const n = G.events.length, k = step ?? n, e = G.events[k - 1], tl = G.feed.filter(m => m.k === 'say').slice(-2);
+  return `<div class="feed over">${awards()}${tl.map(m => `<div class="msg ${m.team}">${face(m.who, m.team)}<p><b>${name(m.who)}</b>${esc(m.text)}</p></div>`).join('')}
+    <div class="replay"><button id="prev" aria-label="上一步">‹</button><input type="range" id="step" min="0" max="${n}" value="${k}" aria-label="复盘进度"><button id="next" aria-label="下一步">›</button><span>${!e ? '开局' : e.t === 'clue' ? `线索「${esc(e.w)}」${e.n}` : e.t === 'pick' ? `翻开「${e.w}」` : e.t === 'end' ? '收手' : '线索作废'}</span></div></div>`;
+}
+function bar() {
+  const t = G.turn, b = [];
+  if (G.phase === 'over') return `<div class="bar"><button id="toHome">首页</button><button id="openLog">看每条线索</button><button class="main" id="again">再来一局</button></div>`;
+  if (aiErr) return `<div class="bar col"><p class="err" role="alert">${aiErr}</p><div class="row"><button id="retry">重试</button><button class="main" id="toLocal">改用内置 AI</button></div></div>`;
+  if (G.phase === 'clue' && human(t, 'spy')) {
+    const m = E.left(G, t); draft.n = Math.max(1, Math.min(draft.n, m));
+    return `<div class="bar col">${err ? `<p class="err" role="alert">${esc(err)}</p>` : ideas ? `<div class="ideas">${ideas.length ? ideas.map((x, i) => `<button data-idea="${i}">${x.w}<i>${x.n}</i></button>`).join('') : '<span>这几个词太散了，少选一个试试</span>'}</div>` : ''}
+      <form id="clueForm"><button type="button" id="idea">灵感</button><input id="clueWord" maxlength="8" autocomplete="off" enterkeyhint="send" placeholder="写一个词" aria-label="线索词" value="${esc(draft.w)}"><span class="num"><button type="button" id="less" aria-label="减一">−</button><b aria-label="数量">${draft.n}</b><button type="button" id="more" aria-label="加一">+</button></span><button class="main">给出线索</button></form></div>`;
+  }
+  if (G.phase === 'guess' && human(t, 'guess')) {
+    const mate = mates(t)[0];
+    if (mate) b.push(`<button id="askMate" ${G.asked === G.round || asking || busy ? 'disabled' : ''}>${face(mate, t)}${G.asked === G.round ? '问过了' : sel === null ? `问${name(mate)}` : '这个行吗'}</button>`);
+    if (E.canEnd(G)) b.push('<button id="end">收手</button>'); else if (human(t, 'spy')) b.push('<button id="void">线索违规</button>');
+    b.push(`<button class="main" id="confirm" ${sel === null || busy ? 'disabled' : ''}>${sel === null ? '先点一个词' : `翻开「${G.cards[sel].w}」`}</button>`);
+  } else { if (watching()) b.push(`<button id="pause">${paused ? '继续' : '暂停'}</button><button id="key">${showKey ? '藏起颜色' : '显示颜色'}</button>`); b.push(`<button id="rush" ${rush || paused ? 'disabled' : ''}>${rush ? '快进中' : '快进'}</button>`); }
+  return `<div class="bar">${b.join('')}</div>`;
+}
+function hud() {
+  const { open } = shown(), side = t => { const n = G.cards.filter((c, i) => c.o === t && !open[i]).length, all = G.cards.filter(c => c.o === t).length; return `<button class="side ${t}${G.phase !== 'over' && G.turn === t ? ' on' : ''}" data-log="${t}" id="hud-${t}" aria-label="${TEAM[t].name}，还剩 ${n} 个词，点开看线索历史">${ico(TEAM[t].ico)}<b>${n}</b><span class="left">${Array.from({ length: all }, (_, i) => `<i class="${i < all - n ? 'on' : ''}"></i>`).join('')}</span></button>`; };
+  return `<div class="hud">${side('red')}<span class="rd">第 ${G.round} 轮</span>${side('blue')}</div>`;
+}
+function game() {
+  if (needHandoff()) return `<div class="handoff ${G.turn}">${ico(TEAM[G.turn].ico)}<h2>把设备交给<br>${TEAM[G.turn].name}线索方</h2><p>下一屏会显示颜色，其他人先别看</p><button class="main big" id="ack">我是线索方</button></div>`;
+  return `<div class="game${G.phase === 'clue' && human(G.turn, 'spy') ? ' spy' : ''}">${hud()}${band()}${board()}${feed()}${bar()}</div>`;
+}
+let shownPhase = '';
+function render() {
+  const f = document.activeElement, id = app.contains(f) && f.id, pos = f?.selectionStart, old = $('.feed'), top = old?.scrollTop, cnt = G?.feed?.length;
+  app.className = 'v-' + view; app.innerHTML = view === 'home' ? home() : view === 'lineup' ? lineup() : game(); flip = -1;
+  const fd = $('.feed'); if (fd) { const over = G.phase === 'over'; fd.scrollTop = over ? top || 0 : fd.scrollHeight; if (cnt !== render.n && !over) fd.lastElementChild?.classList.add('new'); render.n = cnt; }
+  if (id) { const n = document.getElementById(id); if (n && !n.disabled) { n.focus({ preventScroll: true }); if (pos != null && n.setSelectionRange) try { n.setSelectionRange(pos, pos); } catch {} } }
+}
+
+// ---------- 弹层 ----------
+function rounds() {
+  const rs = [];
+  for (const e of G.events) { if (e.t === 'clue') rs.push({ e, picks: [], hits: 0, end: '', by: mates(e.team)[0] && !human(e.team, 'guess') ? mates(e.team)[0] : 'you' }); else if (e.t === 'pick') { const r = rs.at(-1); r.picks.push(e); if (e.o === e.team) r.hits++; } else rs.at(-1).end = e.t === 'void' ? '线索作废' : '收手'; }
+  return rs;
+}
+function logBody(only) {
+  const over = G.phase === 'over', open = over || !anyHuman('guess') && !anyHuman('spy') && showKey, rs = rounds().filter(r => !only || r.e.team === only).reverse();
+  return `<h2>${only ? TEAM[only].name + '的线索' : '每条线索'}</h2>${rs.length ? rs.map(({ e, picks, end }) => { const talk = G.feed.filter(m => m.k === 'say' && m.round === e.round && m.who !== spyOf(e.team) && m.team === e.team);
+    return `<section class="rec2 ${e.team}"><div class="h">${face(spyOf(e.team), e.team)}<b>${esc(e.w)}</b><i>${e.n}</i></div><div class="chips">${picks.map(p => `<span class="chip ${p.o}">${p.w}</span>`).join('')}${end ? `<small>${end}</small>` : ''}</div>
+      ${open && e.targets?.length ? `<ul>${e.targets.map(t => `<li><b>${esc(t)}</b>${esc(e.whys?.[t] || '想连的词')}</li>`).join('')}</ul>` : ''}${talk.length ? `<details><summary>当时怎么商量的</summary>${talk.map(m => `<p><b>${name(m.who)}</b>${esc(m.text)}</p>`).join('')}</details>` : ''}</section>`; }).join('') : '<p class="note">还没有线索。</p>'}`;
+}
+function seatBody() {
+  const [t, i] = seatAt, cur = set.cast[t][i], used = [...set.cast.red, ...set.cast.blue];
+  return `<h2>${TEAM[t].name} · ${i ? '猜词' : '出线索'}</h2>${cur === 'you' ? '' : `<button class="main wide" data-take="you">我坐这里</button>`}<div class="grid">${CAST.map(c => `<button data-take="${c.id}" aria-pressed="${c.id === cur}">${face(c.id, t)}<b>${c.n}</b><span>${c.tag}</span><small>${c.id === cur ? '就是它' : used.includes(c.id) ? '已上场' : c.d}</small></button>`).join('')}</div>`;
+}
+const fsOk = () => document.fullscreenEnabled || document.webkitFullscreenEnabled;
+function settingsBody() {
+  return `<h2>设置</h2><div class="opts s"><label>AI 大脑</label>${seg('engine', [['claude', 'Claude'], ['local', '内置']], 'AI 大脑')}<label>难度</label>${seg('level', LEVELS, '难度')}<label>节奏</label>${seg('pace', [['slow', '慢'], ['normal', '适中'], ['fast', '快']], '节奏')}<label>声音</label><div class="seg"><button data-set="sound" data-v="1" aria-pressed="${!!set.sound}">开</button><button data-set="sound" data-v="" aria-pressed="${!set.sound}">关</button></div></div>
+    <p class="note">${set.engine === 'local' ? '内置 AI 反应快，不用额度。你出线索时，它只认识词典里的词。' : sample === null ? '这里连不上 Claude，会自动用内置 AI。' : 'Claude 听得懂任何线索，用的是打开页面的人自己的额度。'}</p>
+    <div class="row">${fsOk() ? '<button data-do="full">全屏</button>' : ''}<button data-do="hot">一台设备多人玩</button></div>`;
+}
+const menuBody = () => `<h2>菜单</h2><div class="list"><button data-do="log">线索历史</button><button data-do="tutorial">教程</button><button data-do="settings">设置</button>${fsOk() ? '<button data-do="full">全屏</button>' : ''}<button data-do="home">回首页</button></div>`;
+function tutBody() {
+  const T = TUTORIAL, p = T[tutPage]; let body = `<div class="pic">${p.pic || ''}</div>`;
+  if (p.play) { const q = p.play, o = tut.open || [], hit = o.filter(i => q.tiles[i][1] === 'r').length, last = o.at(-1), done = hit === q.n;
+    body = `<div class="pic try"><div class="band red">${face('gui', 'red')}<div class="cl"><b>${q.clue}</b><span class="pips">${[0, 1].map(i => `<i class="${i < hit ? 'on' : ''}"></i>`).join('')}</span></div></div><div class="board" style="--n:2">${q.tiles.map(([w, k], i) => `<button class="tile l2${o.includes(i) ? ` open k-${{ r: 'red', b: 'blue', n: 'neutral' }[k]}` : ''}" data-try="${i}" ${o.includes(i) || done ? 'disabled' : ''}><span class="word">${w}</span></button>`).join('')}</div><p class="say">${done ? q.done : last === undefined ? '翻开两个和它有关的词' : (q.tiles[last][1] === 'r' ? '对，' : '不对，') + q.tiles[last][2]}</p></div>`; }
+  if (p.give) { const q = p.give, c = tut.give, r = c === undefined ? null : q.opts[c];
+    body = `<div class="pic try"><div class="board" style="--n:3">${q.own.map(w => `<span class="tile k-red l2 ${r && (r[1] === 1 || r[1] === 2 && w === q.own[0]) ? 'sel' : ''}"><span class="word">${w}</span>${ico('fox')}</span>`).join('')}<span class="tile k-death l3 ${r && !r[1] ? 'sel' : ''}"><span class="word">${q.bad}</span>${ico('skull')}</span></div><div class="ideas">${q.opts.map((x, i) => `<button data-give="${i}" aria-pressed="${c === i}">${x[0]}</button>`).join('')}</div><p class="say">${r ? r[2] : '用哪个词连起两个红词？'}</p></div>`; }
+  return `<h2>${p.t}</h2>${body}<div class="tnav"><button data-tut="-1" ${tutPage ? '' : 'disabled'}>上一页</button><span class="pips2">${T.map((_, i) => `<i class="${i === tutPage ? 'on' : ''}"></i>`).join('')}</span><button class="main" data-tut="1">${tutPage === T.length - 1 ? '开一局' : '下一页'}</button></div>`;
+}
+const SHEETS = { log: () => logBody(), red: () => logBody('red'), blue: () => logBody('blue'), seat: seatBody, settings: settingsBody, menu: menuBody, tutorial: tutBody };
+function openSheet(k) { const same = sheet === k; sheet = k; $('#sheetBody').innerHTML = `<button class="x" data-do="close" aria-label="关闭">×</button>` + SHEETS[k](); dlg.className = k; if (!dlg.open) dlg.showModal(); if (!same) dlg.scrollTop = 0; }
+function closeSheet() { sheet = null; if (dlg.open) dlg.close(); }
+dlg.addEventListener('close', () => { sheet = null; });
+
+// ---------- 操作 ----------
+const goHome = () => { run++; pre = null; sel = null; rush = false; view = 'home'; closeSheet(); render(); };
+const toTutorial = () => { tutPage = 0; tut = {}; openSheet('tutorial'); };
+const DO = { close: closeSheet, log: () => openSheet('log'), settings: () => openSheet('settings'), tutorial: toTutorial, home: goHome, hot: () => start(HOT, true),
+  full() { const d = document, el = d.documentElement; closeSheet(); try { const p = d.fullscreenElement ? d.exitFullscreen() : (el.requestFullscreen || el.webkitRequestFullscreen).call(el); p?.catch?.(() => {}); } catch {} } };
+const CLICK = {
+  toLineup() { view = 'lineup'; render(); }, start() { start(set.cast); }, again() { G.hot ? start(HOT, true) : start(watching() ? WATCH() : set.cast); }, watch() { showKey = true; start(WATCH()); },
+  resume() { view = 'game'; aiErr = null; paused = false; rush = false; go(); }, toHome: goHome, openTutorial: toTutorial, openSettings: DO.settings, openMenu() { openSheet('menu'); }, openLog: DO.log,
+  ack() { acked = true; render(); }, confirm() { if (sel !== null) humanFlip(sel); }, end() { E.endTurn(G); say('sys', '见好就收。'); sel = null; acked = false; go(); }, void() { E.voidClue(G); say('sys', '线索违规，这轮作废。'); sel = null; acked = false; go(); },
+  retry() { aiErr = null; go(); }, pause() { paused = !paused; sel = null; go(); }, key() { showKey = !showKey; render(); }, rush() { rush = true; render(); },
+  toLocal() { aiErr = null; set.engine = 'local'; if (G.phase === 'guess' && human(G.turn, 'spy') && !AI.knows(G.clue.w)) { if (E.canVoid(G)) { draft = { ...G.clue }; err = `内置 AI 不认识「${G.clue.w}」，换一个吧。`; E.retractClue(G); } else { E.endTurn(G); } } go(); },
+  less() { draft.n--; err = ''; render(); }, more() { draft.n++; err = ''; render(); },
+  idea() { err = ''; ideas = AI.ideas(E.spyView(G), check, marks.length ? marks : null, recent); render(); },
+  async askMate() {
+    const t = G.turn, who = mates(t)[0], w = sel === null ? '' : G.cards[sel].w, v = E.guessView(G), r = G.round, me = run; asking = true; G.asked = r; if (w) say('sys', `你问：「${w}」行吗？`); render(); let x;
+    try { x = useClaude() ? await AI.claudeAsk(ask, v, set.level, who, w) : (await nap(600), AI.localAsk(v, set.level, who, w)); } catch { x = AI.localAsk(v, set.level, who, w); }
+    asking = false; if (G.round === r && G.phase === 'guess' && me === run) { say('say', x, { who, team: t }); save(); } if (view === 'game') render();
+  },
+  prev() { setStep((step ?? G.events.length) - 1); }, next() { setStep((step ?? G.events.length) + 1); },
+};
+function setStep(k) { step = Math.max(0, Math.min(G.events.length, k)); render(); }
+function setOpt(k, v) { set[k] = k === 'sound' ? !!v : v; pre = null; store.set('set', set); if (dlg.open) openSheet(sheet); if (view === 'lineup') render(); }
+function take(id) {
+  const [t, i] = seatAt, cur = set.cast[t][i], c = set.cast, at = ['red', 'blue'].flatMap(x => [0, 1, 2].map(j => [x, j])).find(([x, j]) => c[x][j] === id);
+  if (at) c[at[0]][at[1]] = cur; else if (cur === 'you') { closeSheet(); return; } c[t][i] = id; store.set('set', set); closeSheet(); render();
+}
+document.addEventListener('click', ev => {
+  if (ev.target === dlg) return closeSheet();
+  const b = ev.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
+  if (d.set) return setOpt(d.set, d.v);
+  if (d.do) return DO[d.do]();
+  if (d.take) return take(d.take);
+  if (d.seat) { const [t, i] = d.seat.split('.'); seatAt = [t, +i]; return openSheet('seat'); }
+  if (d.log) return openSheet(d.log);
+  if (d.tut) { const n = tutPage + +d.tut; if (n >= TUTORIAL.length) { store.set('seen', 1); closeSheet(); if (view !== 'game') { view = 'lineup'; render(); } return; } tutPage = n; tut = {}; return openSheet('tutorial'); }
+  if (d.try) { const q = TUTORIAL[tutPage].play.tiles[d.try]; (tut.open ||= []).push(+d.try); tone(q[1] === 'r' ? SND.hit : SND.miss); return openSheet('tutorial'); }
+  if (d.give) { tut.give = +d.give; tone(TUTORIAL[tutPage].give.opts[d.give][1] ? SND.hit : SND.death); return openSheet('tutorial'); }
+  if (d.idea) { const x = ideas[d.idea]; draft = { w: x.w, n: x.n }; marks = [...x.targets]; return render(); }
+  if (d.i) { const i = +d.i, w = G.cards[i].w; tone(SND.tap);
+    if (G.phase === 'clue') { marks = marks.includes(w) ? marks.filter(x => x !== w) : [...marks, w]; draft.n = Math.max(1, marks.length); ideas = null; err = ''; return render(); }
+    if (sel === i) return humanFlip(i); sel = i; return render(); }
+  if (Object.hasOwn(CLICK, b.id)) CLICK[b.id]();
+});
+app.addEventListener('input', ev => { if (ev.target.id === 'clueWord') draft.w = ev.target.value; if (ev.target.id === 'step') setStep(+ev.target.value); });
+app.addEventListener('submit', ev => {
+  ev.preventDefault(); const w = draft.w.trim(), t = G.turn; ideas = null;
+  err = check(w) || (!human(t, 'guess') && !useClaude() && !AI.knows(w) ? `内置 AI 不认识「${w}」，换个常见的说法，或者点灵感。` : '');
+  if (err) return render();
+  E.giveClue(G, { w, n: draft.n, targets: [...marks] }, pyf()); remember(w); tone(SND.clue); draft = { w: '', n: 1 }; marks = []; acked = false; G.plan = null; go();
+});
+document.addEventListener('keydown', ev => { if (sheet === 'tutorial' && /^Arrow(Left|Right)$/.test(ev.key)) $(`[data-tut="${ev.key === 'ArrowRight' ? 1 : -1}"]:not(:disabled)`)?.click(); });
+
+// ---------- 启动与续局 ----------
+function load(g) { // 首版存的对局没有角色，补上默认阵容接着玩
+  if (!g || g.v !== 1 || !Array.isArray(g.cards) || !g.seats) return null;
+  if (!g.cast) { const ids = CAST.map(c => c.id), s = g.seats; g.hot = s.red.spy === 'human' && s.red.guess === 'human' || s.blue.spy === 'human' && s.blue.guess === 'human' || JSON.stringify(s).split('human').length > 2; if (g.hot && JSON.stringify(s).includes('ai')) return null; g.cast = g.hot ? clone(HOT) : { red: [], blue: [] }; if (!g.hot) for (const t of ['red', 'blue']) g.cast[t] = [s[t].spy === 'human' ? 'you' : ids.shift(), s[t].guess === 'human' ? 'you' : ids.shift(), ids.shift()]; g.feed = []; g.plan = null; g.asked = 0; }
+  for (const e of g.events) if (e.t === 'clue') { e.whys ||= {}; e.targets ||= []; }
+  return g;
+}
+function boot(d) {
+  const g = load(d?.G) || load(store.get('game')); if (g) G = g;
+  if (d?.view === 'game' && load(d.G)) { view = 'game'; draft = d.draft || draft; marks = d.marks || []; acked = !!d.acked; go(); } else { if (d?.view === 'lineup') view = 'lineup'; render(); }
+}
+const hot = claude?.hot; hot?.snapshot?.(() => ({ G, view, draft, marks, acked }));
+if (hot?.ready) hot.ready(boot); else boot(hot?.data);
+}
