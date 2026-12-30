@@ -41,6 +41,17 @@ t('出线索：至少一个一听就懂，牵强的不连；会按偏好选题',
   for (let i = 0; i < 60; i++) { const likes = i % 2 ? '影' : '', g = AI.deal(E, { pool: L.words, size: 'full', likes, seats: { red: ai, blue: ai } }), c = AI.localClue(E.spyView(g), 'normal', w => E.checkClue(g, w), { who: 'gui', likes }), s = c.targets.map(w => AI.assoc(c.w).get(w)); assert(Math.min(...s) >= .7 && Math.max(...s) >= .95, c.w + c.targets); if (T.by.get(c.w)?.taste === '影') likes ? film++ : plain++; }
   assert(film > plain, film + ' ' + plain);
 });
+t('休闲规则：同字放行，直接用棋盘词仍不行；AI 照样不用同字', () => { const g = mk(); g.rules = 'casual'; g.cards[0].w = '雨伞'; g.cards[0].open = false; const w = '雨' ; assert.equal(E.clueIssue(g, w).kind, 'char'); assert(E.checkClue(g, w)); assert.throws(() => E.giveClue(g, { w: '雨伞架', n: 1 })); E.giveClue(g, { w, n: 1 }); assert.equal(g.phase, 'guess'); const h = mk(); h.cards[0].w = '雨伞'; assert.throws(() => E.giveClue(h, { w, n: 1 })); });
+t('严格规则：违规作废，对方多盖一张自己的词，再正常出线索', () => {
+  const g = E.newGame({ pool: L.words, size: 'full', rules: 'strict', seats: { red: ai, blue: ai } }), a = g.turn, b = E.other(a), n = E.left(g, b); E.foul(g, '雨'); assert.equal(g.phase, 'cover'); assert.equal(g.turn, b); assert.throws(() => E.cover(g, idx(g, a)));
+  const w = AI.coverPick(E.spyView(g)); E.cover(g, g.cards.findIndex(c => c.w === w)); assert.equal(E.left(g, b), n - 1); assert.equal(g.phase, 'clue'); assert.equal(g.turn, b); clue(g, 1); E.voidClue(g); assert.equal(g.phase, 'cover'); assert.equal(g.turn, a);
+  g.cards.forEach(c => { if (c.o === a && c !== g.cards[idx(g, a)]) c.open = true; }); E.cover(g, idx(g, a)); assert.equal(g.winner, a);
+});
+t('高级规则：0 和不限可以一直翻，默认关着；AI 队友看得懂', () => {
+  const g = mk(); assert.throws(() => clue(g, 0)); g.free = true; clue(g, 0); for (let i = 0; i < 4; i++) { E.pick(g, idx(g, g.turn)); assert.equal(g.phase, 'guess'); assert(!E.isBonus(g)); } E.endTurn(g); clue(g, E.INF); E.pick(g, idx(g, 'neutral')); assert.equal(g.phase, 'clue');
+  const v = { words: ['裁判', '月亮', '猫头鹰', '菜刀'], clue: { w: '夜晚', n: 0 }, hits: 0, picks: 0, left: 3, theirLeft: 3, now: [], past: [{ mine: true, w: '规则', n: 2, hits: 1, picks: [{ w: '法院', hit: true, own: true }] }] };
+  for (let i = 0; i < 20; i++) { const p = AI.localGuess(v, 'normal', ['ta', 'mao']).picks.map(x => x.w); assert(p.length && !p.includes('月亮') && !p.includes('猫头鹰'), p.join()); } assert.equal(AI.localGuess({ ...v, clue: { w: '夜晚', n: 99 } }, 'hard', ['ta', 'mao'], () => .5).picks.length, 3);
+});
 (async () => {
   const g = mk(), v = E.spyView(g), check = w => E.checkClue(g, w), [a, b] = v.mine; let calls = 0;
   const ask = { json: async p => { calls++; return /模拟|互不相干/.test(p) ? { answers: [[v.death[0]], [a, b]] } : { options: [{ clue: '嘿嘿', targets: [a, b], fun: 5 }, { clue: '哎呀', targets: [a, b], fun: 1 }, { clue: a, targets: [a] }] }; } };

@@ -15,47 +15,52 @@ const Engine = (() => {
     return tryDraw([...s.filter(w => !seen.has(w)), ...s.filter(w => seen.has(w))]);
   }
 
-  function newGame({ pool, size = 'full', seats, avoid, first, rnd = Math.random }) {
+  // rules：casual 同字只提醒，std 同字不能用，strict 违规直接作废并受罚；free：允许线索数量为 0 和不限
+  const INF = 99, unlimited = n => n === 0 || n === INF;
+  function newGame({ pool, size = 'full', seats, avoid, first, rules = 'std', free = false, rnd = Math.random }) {
     const c = SIZES[size], n = c.first + c.second + c.neutral + 1; first ||= rnd() < .5 ? 'red' : 'blue';
     const own = shuffle([...Array(c.first).fill(first), ...Array(c.second).fill(other(first)), ...Array(c.neutral).fill('neutral'), 'death'], rnd);
-    return { v: 1, size, cols: c.cols, seats, first, turn: first, phase: 'clue', round: 1, clue: null, hits: 0, picks: 0,
+    return { v: 1, rules, free, size, cols: c.cols, seats, first, turn: first, phase: 'clue', round: 1, clue: null, hits: 0, picks: 0,
       cards: drawWords(pool, n, avoid, rnd).map((w, i) => ({ w, o: own[i], open: false })), events: [], winner: null, reason: null };
   }
 
   const left = (g, team) => g.cards.filter(c => c.o === team && !c.open).length;
 
-  // 线索合法性。返回 null 表示合法，否则返回给玩家看的原因。py: 汉字串 -> 无声调音节数组（可缺省）
-  function checkClue(g, word, py, team = g.turn) {
-    const w = (word || '').trim();
-    if (!w) return '先写一个线索词。';
-    if (!/^[\u4e00-\u9fffA-Za-z0-9]{1,8}$/.test(w)) return '线索只能是一个词，最多 8 个字，不带空格和标点。';
-    if (g.events.some(e => e.t === 'clue' && e.team === team && e.w === w)) return `「${w}」你们队已经用过了。`;
+  // 线索有什么问题。返回 null 或 { kind, msg }。py: 汉字串 -> 无声调音节数组（可缺省）
+  function clueIssue(g, word, py, team = g.turn) {
+    const w = (word || '').trim(), no = (kind, msg) => ({ kind, msg });
+    if (!w) return no('format', '先写一个线索词。');
+    if (!/^[\u4e00-\u9fffA-Za-z0-9]{1,8}$/.test(w)) return no('format', '线索只能是一个词，最多 8 个字，不带空格和标点。');
+    if (g.events.some(e => e.t === 'clue' && e.team === team && e.w === w)) return no('repeat', `「${w}」你们队已经用过了。`);
+    let char = null;
     for (const c of g.cards) {
       if (c.open) continue;
-      if (c.w === w) return `「${w}」就在棋盘上，不能直接用。`;
+      if (w.includes(c.w)) return no('board', `「${c.w}」就在棋盘上，不能直接用。`);
       const same = [...w].find(x => c.w.includes(x));
-      if (same) return `「${same}」字出现在棋盘上的「${c.w}」里，不能用字形提示。`;
+      if (same) { char ||= no('char', `「${same}」字出现在棋盘上的「${c.w}」里，不能用字形提示。`); continue; }
       if (py) {
         const a = py(w), b = py(c.w), k = Math.min(a.length, b.length);
-        if (a.length === b.length && a.join() === b.join()) return `「${w}」和棋盘上的「${c.w}」同音，不能用谐音提示。`;
+        if (a.length === b.length && a.join() === b.join()) return no('sound', `「${w}」和棋盘上的「${c.w}」同音，不能用谐音提示。`);
         for (let i = 0; k >= 2 && i + 2 <= a.length; i++) for (let j = 0; j + 2 <= b.length; j++)
-          if (a[i] === b[j] && a[i + 1] === b[j + 1]) return `「${w}」和棋盘上的「${c.w}」有连续两个字同音，不能用谐音提示。`;
+          if (a[i] === b[j] && a[i + 1] === b[j + 1]) return no('sound', `「${w}」和棋盘上的「${c.w}」有连续两个字同音，不能用谐音提示。`);
       }
     }
-    return null;
+    return char;
   }
+  // 返回 null 表示没问题，否则是给玩家看的原因。同字在这里一律算问题：AI 不论什么规则都不用同字
+  const checkClue = (g, word, py, team) => clueIssue(g, word, py, team)?.msg || null;
 
   function giveClue(g, { w, n, targets = [], whys = {} }, py) {
     if (g.phase !== 'clue') throw Error('现在不是出线索的时候');
-    const bad = checkClue(g, w, py); if (bad) throw Error(bad);
-    if (!Number.isInteger(n) || n < 1 || n > left(g, g.turn)) throw Error(`数量要在 1 到 ${left(g, g.turn)} 之间。`);
+    const bad = clueIssue(g, w, py); if (bad && !(g.rules === 'casual' && bad.kind === 'char')) throw Error(bad.msg);
+    if (!(g.free && unlimited(n)) && (!Number.isInteger(n) || n < 1 || n > left(g, g.turn))) throw Error(`数量要在 1 到 ${left(g, g.turn)} 之间。`);
     g.clue = { w: w.trim(), n }; g.hits = g.picks = 0; g.phase = 'guess';
     g.events.push({ t: 'clue', team: g.turn, round: g.round, w: w.trim(), n, targets, whys, by: g.seats[g.turn].spy });
   }
 
   function pass(g) { g.turn = other(g.turn); g.phase = 'clue'; g.clue = null; g.hits = g.picks = 0; g.round++; }
   function win(g, team, reason) { g.winner = team; g.reason = reason; g.phase = 'over'; }
-  const isBonus = g => g.phase === 'guess' && g.hits >= g.clue.n;
+  const isBonus = g => g.phase === 'guess' && !unlimited(g.clue.n) && g.hits >= g.clue.n; // 0 和不限没有“额外一次”，想翻几次翻几次
 
   function pick(g, i, why = '') {
     const c = g.cards[i];
@@ -75,7 +80,13 @@ const Engine = (() => {
   function endTurn(g) { if (!canEnd(g)) throw Error('至少先翻一个词'); g.events.push({ t: 'end', team: g.turn, round: g.round }); pass(g); }
   // 非法线索（拆字等机器判不出的情况）：翻词前可判无效，本轮作废
   const canVoid = g => g.phase === 'guess' && g.picks === 0;
-  function voidClue(g) { if (!canVoid(g)) throw Error('已经开始翻词，不能再判无效'); g.events.push({ t: 'void', team: g.turn, round: g.round }); pass(g); }
+  function voidClue(g) { if (!canVoid(g)) throw Error('已经开始翻词，不能再判无效'); g.events.push({ t: 'void', team: g.turn, round: g.round }); pass(g); if (g.rules === 'strict') g.phase = 'cover'; }
+  // 严格规则：违规线索不给机会改，本轮作废，对方线索方多盖一张自己的词，再正常出线索
+  function foul(g, w) { if (g.phase !== 'clue') throw Error('现在不是出线索的时候'); g.events.push({ t: 'foul', team: g.turn, round: g.round, w }); pass(g); g.phase = 'cover'; }
+  function cover(g, i) {
+    const c = g.cards[i]; if (g.phase !== 'cover' || !c || c.open || c.o !== g.turn) throw Error('只能盖自己队没翻开的词');
+    c.open = true; g.events.push({ t: 'cover', team: g.turn, round: g.round, i, w: c.w, o: c.o }); g.phase = 'clue'; if (!left(g, g.turn)) win(g, g.turn, 'all');
+  }
   // 收回刚出的线索，重新出（AI 听不懂时用）
   function retractClue(g) { if (!canVoid(g)) return; g.events.pop(); g.phase = 'clue'; g.clue = null; }
 
@@ -91,9 +102,10 @@ const Engine = (() => {
       if (e.t === 'clue') rounds.push({ mine: e.team === g.turn, w: e.w, n: e.n, hits: 0, picks: [] });
       if (e.t === 'pick') { const r = rounds.at(-1), hit = e.o === e.team; r.picks.push({ w: e.w, hit, bonus: !!e.bonus, own: e.o === g.turn, foe: e.o === other(g.turn) }); if (hit && !e.bonus) r.hits++; } // own：翻出来的是我们队的词（可能是对方帮忙翻的）
       if (e.t === 'void') rounds.pop();
+      if (e.t === 'cover') rounds.at(-1)?.picks.push({ w: e.w, hit: false, cover: true, own: e.o === g.turn, foe: e.o === other(g.turn) });
     }
     return { words: g.cards.filter(c => !c.open).map(c => c.w), clue: g.clue && { ...g.clue }, hits: g.hits, picks: g.picks, left: left(g, g.turn), theirLeft: left(g, other(g.turn)), past: rounds.slice(0, -1), now: rounds.at(-1)?.picks || [] };
   }
-  return { SIZES, other, drawWords, newGame, left, checkClue, giveClue, pick, isBonus, canEnd, endTurn, canVoid, voidClue, retractClue, spyView, guessView };
+  return { SIZES, INF, unlimited, clueIssue, foul, cover, other, drawWords, newGame, left, checkClue, giveClue, pick, isBonus, canEnd, endTurn, canVoid, voidClue, retractClue, spyView, guessView };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

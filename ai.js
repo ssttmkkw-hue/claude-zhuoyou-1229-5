@@ -184,7 +184,7 @@ const AI = (() => {
   function sense(clue, words, noise, rnd, who) {
     const m = assoc(clue) || new Map(), k = kin(clue), taste = T.by.get(clue)?.taste; if (fame.get(clue) < 3) noise *= 1.25; if (taste && who?.length && who.some(id => style(id).taste === taste)) noise *= .85;
     return words.map(w => { const raw = m.get(w) || 0, near = k.get(w), base = Math.max(raw, near?.[0] || 0);
-      return { w, raw, via: raw < .4 && near ? near[1] : '', s: base + (rnd() - .5) * noise * (base > .9 ? .5 : .25 + Math.min(.75, base * 1.7)) }; }).sort((x, y) => y.s - x.s);
+      return { w, raw, via: raw < .4 && near ? near[1] : '', s: base + (rnd() - .5) * noise * (base > .9 ? .5 : raw < .3 ? .5 : .25 + Math.min(.75, base * 1.7)) }; }).sort((x, y) => y.s - x.s);
   }
   // 玩家出的线索没有现成理由：从这个词的所有理由里，挑一条话题最接近线索的来说
   // 队友商量时也用它：说的是自己的联想，不会一字不差念出出题人的理由
@@ -202,10 +202,14 @@ const AI = (() => {
     const foes = P.foe ? theirsLeft(v) : [], guard = w => P.foe * Math.max(0, ...foes.map(r => (assoc(r.w)?.get(w) || 0) - .5));
     const sc = sense(v.clue.w, v.words, noise, rnd, who).map(x => ({ ...x, s: x.s - guard(x.w) })).sort((x, y) => y.s - x.s);
     const dare = P.push * (v.theirLeft <= 1 ? .2 : Math.max(-.06, Math.min(.12, (v.left - v.theirLeft) * .03)));
-    const need = Math.max(0, v.clue.n - v.hits), floor = (focus < 1 ? Math.min(.24, P.stop) : P.stop) - nerve * .4 - dare, lost = x => x.s < floor;
+    const zero = v.clue.n === 0, all = v.clue.n === 99, need = zero ? 0 : all ? Math.max(v.picks ? 0 : 1, Math.min(5, sc.filter(x => x.s >= .7).length)) : Math.max(0, v.clue.n - v.hits), floor = (focus < 1 ? Math.min(.24, P.stop) : P.stop) - nerve * .4 - dare, lost = x => x.s < floor;
     const why = x => gloss(v.clue.w, x.w);
     for (const x of sc.slice(0, need)) { if (lost(x) && (picks.length || v.picks)) break; picks.push({ w: x.w, why: why(x), wild: x.s < .3 }); }
-    if (picks.length === need && !picks.some(p => p.wild)) { // 线索用完：回头补以前没找齐的
+    if (zero || all) { // 数量是 0：跟它沾边的都别碰，去补旧线索；不限：先猜这条，再把旧线索一起补上
+      const no = w => zero && (assoc(v.clue.w)?.get(w) || 0) >= .4;
+      for (const r of owed(v)) for (const x of sense(r.w, v.words, noise, rnd, who).filter(x => x.raw >= .6 && !no(x.w) && x.s - guard(x.w) >= .6 && !picks.some(p => p.w === x.w)).slice(0, r.left)) picks.push({ w: x.w, why: `之前「${r.w}」漏的` });
+      if (!picks.length && !v.picks) { const x = [...sc].sort((a, b) => a.raw + guard(a.w) - b.raw - guard(b.w))[0]; picks.push({ w: x.w, why: zero ? `跟「${v.clue.w}」最不沾边` : '', wild: true }); }
+    } else if (picks.length === need && !picks.some(p => p.wild)) { // 线索用完：回头补以前没找齐的
       let best = null;
       for (const r of owed(v)) for (const x of sense(r.w, v.words.filter(w => !picks.some(p => p.w === w)), noise, rnd, who).slice(0, 1)) if (x.raw && x.s - guard(x.w) >= P.bonus - nerve - dare && (!best || x.s > best.s)) best = { w: x.w, s: x.s, why: `之前「${r.w}」漏的` };
       if (best) picks.push({ w: best.w, why: best.why });
@@ -216,13 +220,16 @@ const AI = (() => {
     if (picks[0]) put(a, picks[0].wild ? 'wild' : 'first', picks[0]);
     if (picks[1]) put(b, 'more', picks[1]);
     if (picks[2]) put(a, 'more', picks[2]);
-    if (alt && picks.length < 3) { put(b, 'doubt', { w: alt.w }); if (a !== b) put(a, 'nod', alt); }
+    if (alt && picks.length < 3 && !zero) { // 差不多像的，说出为什么像、再决定要不要；明显弱一截的一句带过
+      const near = picks.length && alt.s > (sc.find(x => x.w === picks.at(-1).w)?.s || 0) - .2; put(b, near ? 'maybe' : 'doubt', { w: alt.w, why: near ? why(alt) : '' }); if (a !== b) put(a, 'nod', { w: alt.w }); }
     else if (picks.length === 1 && !picks[0].wild && a !== b && rnd() < .6) put(b, 'yes', { w: picks[0].w });
     const quit = picks.length < need; // 没猜满就收手，说一句为什么
     return { talk, picks: picks.map(({ w, why }, i) => ({ w, why, by: i % 2 ? b : a })), quit: quit ? say(b, 'stop', {}, rnd) : '' };
   }
   // 以前没找齐的线索，还差几个。只用公开信息推：后来翻出的己方词，跟哪条旧线索最搭就算补上了哪条；
   // 拿不准时 sure 为 false，界面就不报具体个数
+  // 严格规则下罚对方时盖哪张：挑自己最难用线索连上的那个
+  const coverPick = v => { const n = w => [...rated.values()].filter(m => m.get(w) >= .75).length; return [...v.mine].sort((a, b) => n(a) - n(b))[0]; };
   const owed = v => ledger(v, true), theirsLeft = v => ledger(v, false);
   function ledger(v, mine) {
     const rs = [], fit = (r, w) => assoc(r.w)?.get(w) || 0;
@@ -231,10 +238,11 @@ const AI = (() => {
       const best = open.map(r => [fit(r, w), r]).reverse().sort((a, b) => b[0] - a[0])[0]; // 一样搭就算最近那条
       if (bonus || best[0] >= .6) { best[1].left--; if (best[0] < .6) open.forEach(r => { r.sure = false; }); } else if (best[0] >= .3) best[1].sure = false;
     };
-    for (const r of [...v.past, { picks: v.now || [] }]) { for (const p of r.picks) if (mine ? p.own : p.foe) fill(p.w, p.bonus && r.mine === mine); if (!!r.mine === mine && r.w) rs.push({ w: r.w, n: r.n, left: r.n - r.hits, sure: true }); }
+    for (const r of [...v.past, { picks: v.now || [] }]) { for (const p of r.picks) if (mine ? p.own : p.foe) fill(p.w, p.bonus && r.mine === mine); if (!!r.mine === mine && r.w && r.n > 0 && r.n < 99) rs.push({ w: r.w, n: r.n, left: r.n - r.hits, sure: true }); }
     return rs.filter(r => r.left > 0);
   }
   function localAsk(v, level, who, word, rnd = Math.random) { // 玩家问队友：整体想法，或某个词行不行
+    if (v.clue.n === 0 && !owed(v).length) return `「${v.clue.w}」这一路的都别碰，挑个最不沾边的。`;
     if (v.hits >= v.clue.n) { // 只剩多翻的一次：只谈以前漏的，没漏就劝收手
       const got = owed(v).map(r => ({ r, x: sense(r.w, v.words, .2, rnd).find(x => (!word || x.w === word) && x.raw >= .4) })).filter(y => y.x).sort((a, b) => b.x.s - a.x.s)[0];
       if (!got) return word ? say(who, 'no', { w: word }, rnd) + say(who, 'done', {}, rnd) : say(who, 'done', {}, rnd);
@@ -271,15 +279,15 @@ const AI = (() => {
 ${clues.map((c, i) => `${i + 1}. ${c.w}，${c.n} 个`).join('\n')}
 只输出 JSON：{"answers":[["词","词"],["词"]]}，顺序和线索一致。`;
   function guessPrompt(v, level, who) {
-    const past = v.past.map(r => `${r.mine ? '己方' : '对方'}「${r.w}」${r.n}：${r.picks.map(p => p.w + (p.hit ? '（中）' : '（错）')).join('、') || '没有翻词'}`).join('\n') || '（无）';
+    const past = v.past.map(r => `${r.mine ? '己方' : '对方'}「${r.w}」${r.n}：${r.picks.filter(p => !p.cover).map(p => p.w + (p.hit ? '（中）' : '（错）')).join('、') || '没有翻词'}`).join('\n') || '（无）';
     return `${RULES}
 两位猜词方正在商量：甲是${persona(who[0])}，乙是${persona(who[1] || who[0])}。他们只看得到词面，不知道归属。${LEVEL[level].prompt}
 未翻开的词：${v.words.join('、')}
 以往各轮：
 ${past}
-这轮线索：「${v.clue.w}」，数量 ${v.clue.n}，本轮已猜中 ${v.hits} 个。己方还剩 ${v.left} 个，对方还剩 ${v.theirLeft} 个。
+这轮线索：「${v.clue.w}」，数量 ${v.clue.n === 99 ? '不限' : v.clue.n}${v.clue.n === 0 ? '（意思是己方词都和它无关，可以翻任意多个别的词）' : ''}，本轮已猜中 ${v.hits} 个。己方还剩 ${v.left} 个，对方还剩 ${v.theirLeft} 个。
 先写 2 到 4 句商量，甲乙轮流，每句 25 字以内，像朋友打牌时说话，带上各自性格；可以接梗、抬杠、怀疑，但要说到具体的词。提到场上的词就用「」括起来。
-再给出最终要翻的词，按把握从高到低，最多 ${Math.max(0, v.clue.n - v.hits) + 1} 个；最后那个是额外机会，只用来补以前线索遗留的词，没有就别给。${v.picks ? '没把握可以给空数组。' : '至少给 1 个。'}
+再给出最终要翻的词，按把握从高到低，最多 ${Math.min(8, v.clue.n === 0 ? 5 : Math.max(0, v.clue.n - v.hits) + 1)} 个；最后那个是额外机会，只用来补以前线索遗留的词，没有就别给。${v.picks ? '没把握可以给空数组。' : '至少给 1 个。'}
 只输出 JSON：{"talk":[{"who":"甲","say":"……"}],"picks":[{"word":"未翻开的词","why":"12 字以内"}]}`;
   }
   const askPrompt = (v, level, who, word) => `${RULES}
@@ -314,10 +322,10 @@ ${word ? `队友问你：「${word}」行不行？给出态度和理由。` : '�
     if (!picks.length && !v.picks) throw { code: 'bad_answer' };
     const talk = arr(r?.talk).slice(0, 4).map((t, i) => ({ who: who[/乙/.test(String(t?.who)) ? 1 : /甲/.test(String(t?.who)) ? 0 : i % 2] || who[0], text: text(t?.say, 60) })).filter(t => t.text);
     for (const p of picks) p.by = talk.find(t => t.text.includes(p.w))?.who; // 谁先提的，翻错了算谁的
-    return { talk, picks: picks.slice(0, Math.max(0, v.clue.n - v.hits) + 1) };
+    return { talk, picks: picks.slice(0, v.clue.n === 0 ? 5 : Math.max(0, v.clue.n - v.hits) + 1) };
   }
   const claudeAsk = async (ask, v, level, who, word) => text(await ask.text(askPrompt(v, level, who, word)), 90) || '……我也说不好。';
 
-  return { LEVEL, deal, assoc, knows, reason, rankClues, localClue, ideas, localGuess, localAsk, claudeClue, claudeGuess, claudeAsk, cluePrompt, guessPrompt, trialPrompt, askPrompt, owed };
+  return { LEVEL, deal, assoc, knows, reason, rankClues, localClue, ideas, localGuess, localAsk, claudeClue, claudeGuess, claudeAsk, cluePrompt, guessPrompt, trialPrompt, askPrompt, owed, coverPick };
 })();
 if (typeof module !== 'undefined') module.exports = AI;
