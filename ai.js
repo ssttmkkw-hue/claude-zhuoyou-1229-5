@@ -7,9 +7,9 @@ const AI = (() => {
   // max 一条最多连几个；weak 允许连的最弱关联；sims 出题前替队友试猜几遍；noise 猜词时每个人联想的差异；
   // enemy/neutral/death 试猜时翻错的代价；stop 低于它就收手；bonus 高于它才多翻；foe 多看重对方线索；push 落后时多敢冒险
   const LEVEL = {
-    easy:   { max: 2, weak: .7,  sims: 16, spyNoise: .8, noise: 1.15, enemy: .8, neutral: .4, death: 10, stop: .55, bonus: 9,  foe: 0,   push: 0,   prompt: '你是新手水平，只用生活常识，只选最有把握的。' },
-    normal: { max: 3, weak: .7,  sims: 30, spyNoise: .5, noise: 1.2,  enemy: 1,  neutral: .6, death: 14, stop: .34, bonus: .8, foe: .15, push: .4,  prompt: '你是熟练玩家。' },
-    hard:   { max: 5, weak: .7,  sims: 50, spyNoise: .2, noise: .95, enemy: 1.2, neutral: .7, death: 18, stop: .34, bonus: .6, foe: .45, push: 1, prompt: '你是顶尖高手，会先推演再下手，会用对方的线索做排除，落后时敢冒险。' },
+    easy:   { max: 2, weak: .7,  sims: 16, spyNoise: .8, noise: 1.15, enemy: 1.4, neutral: 1, death: 10, stop: .55, bonus: 9,  foe: 0,   push: 0,   prompt: '你是新手水平，只用生活常识，只选最有把握的。' },
+    normal: { max: 3, weak: .7,  sims: 30, spyNoise: .5, noise: 1.2,  enemy: 1.7, neutral: 1.2, death: 14, stop: .34, bonus: .8, foe: .15, push: .4,  prompt: '你是熟练玩家。' },
+    hard:   { max: 5, weak: .7,  sims: 50, spyNoise: .2, noise: .95, enemy: 2, neutral: 1.5, death: 18, stop: .34, bonus: .6, foe: .45, push: 1, prompt: '你是顶尖高手，会先推演再下手，会用对方的线索做排除，落后时敢冒险。' },
   };
   const style = id => C[id] || { taste: '', bold: 0, nerve: 0 };
 

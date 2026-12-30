@@ -32,8 +32,8 @@ t('补猜提示：旧线索补上之后不再提醒，拿不准就不报个数',
   assert.deepEqual(AI.owed(past(two)).map(r => [r.w, r.left, r.sure]), [['规则', 1, true]]);
   assert.deepEqual(AI.owed(past([...two, { w: '裁判', hit: true, bonus: true, own: true }])), []);
   assert.deepEqual(AI.owed(past(two, [{ w: '裁判', hit: true, own: true }])), []); // 本轮正常翻到也算
-  const g = mk(); E.giveClue(g, { w: W, n: 1 }); E.pick(g, idx(g, g.turn)); E.pick(g, idx(g, g.turn)); const v = E.guessView(g); // 换边后再看
-  E.giveClue(g, { w: W + 'x', n: 1 }); E.pick(g, idx(g, 'neutral')); const r = E.guessView(g).past[0]; assert.equal(r.hits, 1); assert(r.picks[1].bonus && r.picks[1].own);
+  const g = mk(); clue(g, 1); E.pick(g, idx(g, g.turn)); E.pick(g, idx(g, g.turn)); const v = E.guessView(g); // 换边后再看
+  clue(g, 1); E.pick(g, idx(g, 'neutral')); const r = E.guessView(g).past[0]; assert.equal(r.hits, 1); assert(r.picks[1].bonus && r.picks[1].own);
 });
 t('出线索：至少一个一听就懂，牵强的不连；会按偏好选题', () => {
   const lines = require('../rates.js').RATES.trim().split('\n'); assert.equal(lines.length, 280); for (const l of lines) assert.equal(l.split('|').length, 5, l);
