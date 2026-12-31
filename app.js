@@ -3,7 +3,7 @@
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#sheet');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const E = Engine, { face } = FACE, clone = x => JSON.parse(JSON.stringify(x));
-const TEAM = { red: { name: '红狐队', ico: 'fox' }, blue: { name: '蓝鲸队', ico: 'whale' } }, OWNER = { red: '红狐', blue: '蓝鲸', neutral: '中立', death: '致命' };
+const TEAM = { red: { name: '火狐队', ico: 'fox' }, blue: { name: '蓝鲸队', ico: 'whale' } }, OWNER = { red: '火狐', blue: '蓝鲸', neutral: '中立', death: '致命' };
 const ico = id => `<svg class="ic" aria-hidden="true"><use href="#${id}"/></svg>`;
 const store = { get: k => { try { return JSON.parse(localStorage.getItem('cilian.' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('cilian.' + k, JSON.stringify(v)); } catch {} } };
 const PACE = { slow: 1.6, normal: 1, fast: .45 };
@@ -105,6 +105,7 @@ function prepare() {
 }
 async function go() {
   const me = ++run, live = () => me === run; save();
+  if (G?.phase === 'over' && view === 'game' && partyOf === G && $('.game.over')) return;
   if (!G || view !== 'game' || G.phase === 'over' || paused || aiErr) return render();
   const t = G.turn, role = spying() ? 'spy' : 'guess';
   prepare();
@@ -173,7 +174,7 @@ function finish() {
   const w = G.winner, l = E.other(w), m = myTeam(); G.plan = null; rush = false; toast.className = '';
   speak(pickOne([spyOf(w), ...mates(w)]), 'win', w); speak(pickOne([spyOf(l), ...mates(l)]), 'lose', l);
   if (m) { if (m === w) { rec.win++; rec.streak++; } else { rec.lose++; rec.streak = 0; } store.set('rec', rec); }
-  tone(G.reason === 'death' ? SND.death : m && m !== w ? SND.lose : SND.win);
+  tone(G.reason === 'death' ? SND.death : m && m !== w ? SND.miss : SND.hit); finale();
 }
 async function humanFlip(i) { try { await flipNow(i); } catch (e) { console.error(e); busy = false; sel = null; save(); render(); } } // 万一出错也不锁死画面
 async function flipNow(i) { // 翻牌前停半拍
@@ -199,7 +200,7 @@ function lineup() {
   const col = t => `<div class="camp ${t}"><h2>${ico(TEAM[t].ico)}${TEAM[t].name}</h2>${set.cast[t].map((id, i) => { const c = CASTBY[id]; return `<button class="card${id === 'you' ? ' me' : ''}" data-seat="${t}.${i}" id="seat-${t}-${i}">${face(id, t)}<b>${c ? c.n : '你'}</b><span>${i ? '猜词' : '出线索'}${c ? `<i class="tag">${c.tag}</i>` : ''}</span><small>${c ? c.d : i ? '听线索，翻词' : '看得见颜色'}</small></button>`; }).join('')}</div>`;
   return `<div class="lineup"><header class="head"><button id="toHome" class="ghost">返回</button><h1>选座位</h1><button id="openSettings" class="ghost">设置</button></header>
     <p class="tip">点任何一个座位，自己坐或者换人</p><div class="cols">${col('red')}${col('blue')}</div>
-    <div class="opts"><label>先手</label>${seg('first', [['red', '红狐'], ['blue', '蓝鲸'], ['random', '随机']], '先手')}<label>棋盘</label>${seg('size', [['full', '25 词'], ['quick', '16 词']], '棋盘')}<label>难度</label>${seg('level', LEVELS, '难度')}</div>
+    <div class="opts"><label>先手</label>${seg('first', [['red', '火狐'], ['blue', '蓝鲸'], ['random', '随机']], '先手')}<label>棋盘</label>${seg('size', [['full', '25 词'], ['quick', '16 词']], '棋盘')}<label>难度</label>${seg('level', LEVELS, '难度')}</div>
     <button class="main big" id="start">发牌</button></div>`;
 }
 function shown() { // 复盘时按步骤还原棋盘
@@ -219,7 +220,7 @@ function board() {
 Object.entries({ spy: ['给线索系蝴蝶结', '和自己打辩论', '翻脑子里的旧报纸', '假装胸有成竹', '把答案藏进茶杯', '删掉第八个冷笑话', '跟灵感讨价还价'], guess: ['交头接耳', '翻译队友的脑回路', '用眼神投票', '怀疑队友是卧底', '倒着念第三遍', '掰着手指头数'] }).forEach(([k, l]) => THINK[k].push(...l));
 function band() {
   const t = G.turn;
-  if (G.phase === 'over') { const w = G.winner, m = myTeam(); return `<div class="band ${w}"><span class="pair">${[...new Set(cast(w).filter(Boolean))].map(x => face(x, w)).join('')}</span><div class="bt"><b>${m ? m === w ? '你们赢了' : '这局输了' : TEAM[w].name + '获胜'}</b><small>${G.reason === 'death' ? `${TEAM[E.other(w)].name}翻到「${G.events.at(-1).w}」` : `${TEAM[w].name}第 ${G.round} 轮找齐`}</small></div></div>`; }
+  if (G.phase === 'over') { const w = G.winner, m = myTeam(); return `<div class="band ${w}"><span class="pair">${[...new Set(cast(w).filter(Boolean))].map(x => face(x, w)).join('')}</span><div class="bt"><b>${TEAM[w].name}赢了</b><small>${m ? m === w ? '你们赢了，' : '你们输了，' : ''}${G.reason === 'death' ? `${m ? m === w ? '对方' : '' : TEAM[E.other(w)].name}踩到「${G.events.at(-1).w}」` : `第 ${G.round} 轮找齐`}</small></div></div>`; }
   const spy = spyOf(t), idle = THINK[G.phase === 'clue' ? 'spy' : 'guess'], th = idle[(G.round * 7 + G.cards[0].w.charCodeAt(0)) % idle.length];
   if (G.phase === 'cover') return `<div class="band ${t}">${face(spy, t)}<div class="bt"><b>${TEAM[E.other(t)].name}线索违规</b><small>${human(t, 'spy') ? '选一张自己的词盖住' : `${name(spy)}正在挑一张盖住`}</small></div></div>`;
   if (G.phase === 'clue') return `<div class="band ${t}">${face(spy, t)}<div class="bt"><b>${human(t, 'spy') ? '你来出线索' : name(spy) + '在想线索'}</b><small>${human(t, 'spy') ? '先点亮想连的词' : paused ? '已暂停' : th}</small></div></div>`;
@@ -289,14 +290,35 @@ function hud() {
 function pill(solo) {
   return solo ? `<button id="rush" class="pill" ${rush || paused ? 'disabled' : ''}><span>${rush ? '快进中' : `快进${ico('fast')}`}</span></button>` : touch && fsOk() && !fsNow() ? `<button data-do="full" class="pill"><span>${ico('full')}全屏</span></button>` : '';
 }
-const fete = () => { const w = G.winner, c = w === 'red' ? ['#f0704f', '#d63a22', '#ffd166', '#fbf4e2'] : ['#5f97f0', '#2461c9', '#ffd166', '#fbf4e2']; return `<div class="fete" aria-hidden="true">${Array.from({ length: 30 }, (_, i) => `<i style="left:${(i * 37) % 100}%;--c:${c[i % 4]};--t:${1.7 + (i * 13 % 10) / 7}s;--d:${(i * 7 % 12) / 14}s;--x:${(i * 29 % 90) - 45}px;--r:${(i * 53 % 720) - 360}deg"></i>`).join('')}</div>`; };
+// ---------- 终局动画 ----------
+// 单独一层，不跟着画面重画。先让最后一张牌翻完，再报谁赢了；踩雷先炸。点一下就跳过
+function finale() {
+  const g = G; setTimeout(() => {
+    if (G !== g || view !== 'game' || G.phase !== 'over') return;
+    const w = G.winner, l = E.other(w), m = myTeam(), win = !m || m === w, boom = G.reason === 'death', s = boom ? 1150 : 0, crew = [...new Set(cast(win ? w : m).filter(Boolean))];
+    const el = document.createElement('div'); el.id = 'finale'; el.className = `${w} ${win ? 'win' : 'lose'}`; el.style.setProperty('--s', s + 'ms'); el.setAttribute('role', 'status');
+    const bits = Array.from({ length: win ? 46 : 34 }, (_, i) => win
+      ? `<i class="bit" style="left:${(i * 37) % 100}%;--c:${[`var(--${w}2)`, `var(--${w})`, '#ffd166', '#fbf4e2'][i % 4]};--t:${1.7 + (i * 13 % 10) / 8}s;--d:${(i * 7 % 20) / 13}s;--x:${(i * 29 % 120) - 60}px;--r:${(i * 53 % 900) - 450}deg"></i>`
+      : `<i class="rain" style="left:${(i * 31) % 104}%;--t:${.55 + (i * 7 % 5) / 12}s;--d:${(i * 11 % 17) / 20}s"></i>`).join('');
+    el.innerHTML = `<div class="rays" aria-hidden="true"></div>${boom ? `<div class="mine" aria-hidden="true"><span>${ico('skull')}<b>${esc(G.events.at(-1).w)}</b></span></div>` : ''}<div class="show"><div class="champ" aria-hidden="true">${ico(TEAM[w].ico)}</div><h2 aria-label="${TEAM[w].name}赢了">${[...TEAM[w].name + '赢了'].map((x, i) => `<span style="--i:${i}">${x}</span>`).join('')}</h2><p>${m ? win ? '你们赢了' : '你们输了' : ''}<small>${why(l, m)}</small></p><div class="heads" aria-hidden="true">${crew.map((x, i) => `<span style="--i:${i}"><svg viewBox="0 0 100 100">${FACE.raw(x)}</svg></span>`).join('')}</div></div>${bits}`;
+    document.body.append(el); setTimeout(() => el.isConnected && tone(win ? SND.win : SND.lose), s + 120);
+    let gone = false; const end = () => { if (gone) return; gone = true; el.classList.add('out'); setTimeout(() => el.remove(), 260); if (G === g) wave(w); };
+    el.addEventListener('click', ev => { ev.stopPropagation(); end(); }); setTimeout(end, s + 3300);
+  }, 620);
+  const why = (l, m) => G.reason === 'death' ? `${m ? m === l ? '踩到' : '对方踩到' : TEAM[l].name + '踩到'}致命词「${G.events.at(-1).w}」` : `第 ${G.round} 轮找齐全部词`;
+}
+// 收场后，赢家的词在棋盘上依次跳一下
+function wave(w) {
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  G.cards.forEach((c, i) => { if (c.o === w) $(`#tile-${i}`)?.animate?.([{ transform: 'translateY(2px)' }, { transform: 'translateY(-9px)', filter: 'brightness(1.7)', offset: .4 }, { transform: 'translateY(2px)' }], { duration: 480, delay: (i % G.cols + Math.floor(i / G.cols)) * 70, easing: 'cubic-bezier(.3,1.3,.5,1)' }); });
+}
 // 对局画面分块更新：哪块变了换哪块。聊天只在末尾追加，往回翻看时不会被打断
 function paint() {
   if (needHandoff()) { app.innerHTML = `<div class="handoff ${G.turn}">${ico(TEAM[G.turn].ico)}<h2>把设备交给<br>${TEAM[G.turn].name}线索方</h2><p>下一屏会显示颜色，其他人先别看</p><button class="main big" id="ack">我是线索方</button></div>`; return; }
   const over = G.phase === 'over', n4 = G.cols === 4 ? ' n4' : '', bump4 = oops ? ' oops' : ''; oops = false;
   if (over) {
     const old = $('.feed.over'), top = old?.scrollTop || 0, still = old && partyOf === G;
-    app.innerHTML = `<div class="game over${n4}${still ? ' still' : ''}${bump4}">${hud()}${board()}${result()}${bar()}</div>${!still && step === null && (!myTeam() || myTeam() === G.winner) ? fete() : ''}`; partyOf = G; $('.feed').scrollTop = top; return;
+    app.innerHTML = `<div class="game over${n4}${still ? ' still' : ''}${bump4}">${hud()}${board()}${result()}${bar()}</div>`; partyOf = G; $('.feed').scrollTop = top; return;
   }
   const b = bar(), solo = !watching() && !aiErr && !b, P = { hud: hud(), board: board(), mem: memo(), pill: pill(solo), bar: b }, items = lines();
   let g = $('.game.live'); const box = k => `<div class="r" data-r="${k}"></div>`;
@@ -313,6 +335,7 @@ function paint() {
 const atEnd = f => f.scrollHeight - f.scrollTop - f.clientHeight < 60;
 let later = null, oops = false, partyOf = null; // later：画面更新之后再浮出结果
 function render() {
+  if (view !== 'game' || G?.phase !== 'over') document.getElementById('finale')?.remove();
   const f = document.activeElement, id = app.contains(f) && f.id, pos = f?.selectionStart;
   app.className = 'v-' + view; if (view === 'game') paint(); else app.innerHTML = view === 'home' ? home() : lineup(); flip = -1; bump = ''; if (later) { later(); later = null; }
   if (id) { const n = document.getElementById(id); if (n && !n.disabled) { n.focus({ preventScroll: true }); if (pos != null && n.setSelectionRange) try { n.setSelectionRange(pos, pos); } catch {} } }
