@@ -161,7 +161,7 @@ function reveal(i, why, who) {
   say('flip', e.w, { o: e.o, team: t, bonus: e.bonus }); bump = e.o; oops = e.o !== t; later = () => G.phase !== 'over' && flash(flipText(e), e.o === t ? (myTeam() && myTeam() !== t ? 'foe' : 'good') : e.o === 'neutral' ? '' : myTeam() === e.o ? 'good' : 'bad');
   if (G.phase === 'over') return finish();
   tone(good ? SND.hit : SND.miss);
-  if (!good) { speak(buddy, 'miss', t); if (Math.random() < .6) speak(pickOne([spyOf(foe), ...mates(foe)]), 'taunt', foe); }
+  if (!good) { speak(buddy, 'miss', t); if (Math.random() < .7) { const y = pickOne([spyOf(foe), ...mates(foe)].filter(z => CASTBY[z])), z = who || 'you', jab = Math.random() < .65; speak(y, jab ? 'jab:' + z : 'taunt', foe); if (jab && Math.random() < .5) speak(z, 'back', t); } } // 点名笑话失手的人，对方多半会顶嘴
   else if (G.hits === need && G.round === r || e.bonus) speak(buddy, 'hit', t);
   if (good && human(t, 'guess') && G.round === r && E.isBonus(G)) { const old = AI.owed(E.guessView(G)).at(-1); say('sys', !old ? '猜满了，还能多翻一个，也可以结束回合。' : old.sure ? `猜满了，还能多翻一个。之前「${old.w}」还差 ${old.left} 个。` : `猜满了，还能多翻一个。也可以回想之前的「${old.w}」。`); }
   if (G.round !== r) { explain(); G.plan = null; acked = false; marks = []; }
