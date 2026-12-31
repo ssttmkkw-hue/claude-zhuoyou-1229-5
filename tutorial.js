@@ -1,6 +1,6 @@
 // 图片教程：前几页看图，后两页动手。每页一句话。
 const TUTORIAL = (() => {
-  const f = (id, x, y, s = .7) => `<g transform="translate(${x} ${y}) scale(${s})">${FACE.raw(id)}</g>`;
+  const f = (id, x, y, s = .7) => `<g transform="translate(${x} ${y}) scale(${s})" mask="url(#bust)">${FACE.raw(id)}</g>`;
   const C = { r: ['#d63a22', '#fff'], b: ['#2461c9', '#fff'], n: ['#a39a80', '#fff'], d: ['#17120f', '#fff'], x: ['#fbf4e2', '#1d1a16'], lr: ['#ffd9cd', '#b3230e'], lb: ['#d3e4ff', '#1447a3'], ln: ['#e9dfc6', '#5d5542'] };
   const tile = (x, y, w, k = 'x', s = 1) => `<g transform="translate(${x} ${y}) scale(${s})"><rect y="5" width="68" height="46" rx="8" fill="#2aa58b"/><rect y="2" width="68" height="46" rx="8" fill="#d9c99f"/><rect width="68" height="44" rx="8" fill="${C[k][0]}"/><text x="34" y="29" text-anchor="middle" font-family="'Noto Serif SC',serif" font-weight="900" font-size="20" fill="${C[k][1]}">${w}</text></g>`;
   const say = (x, y, w, t, dir = 'l') => `<g transform="translate(${x} ${y})"><path d="M10 0h${w - 20}q10 0 10 10v20q0 10-10 10H10Q0 40 0 30V10Q0 0 10 0z" fill="#fff"/><path d="${dir === 'l' ? 'M4 24l-14 10 18 0z' : `M${w - 4} 24l14 10-18 0z`}" fill="#fff"/><text x="${w / 2}" y="26.500" text-anchor="middle" font-weight="700" font-size="17" fill="#1d1a16">${t}</text></g>`;

@@ -28,6 +28,8 @@ button:disabled{opacity:.5;cursor:default}button:active:not(:disabled):not(.tile
 .poster{flex:1 1 56%;min-height:220px;display:flex;flex-direction:column;justify-content:flex-end;position:relative;padding:0 16px}
 .crowd{display:grid;grid-template-columns:repeat(4,1fr);width:min(100%,440px);margin:0 auto -14px;flex:0 1 auto}
 .crowd svg{width:118%;margin-left:-9%;filter:drop-shadow(0 5px 0 #0003) drop-shadow(0 10px 10px #0004);max-height:22vh;transform:translateY(var(--y,0));animation:hop .5s cubic-bezier(.3,1.5,.5,1) backwards}.crowd svg:nth-child(-n+4){--y:16%}.crowd svg:nth-child(even){--y:8%}.crowd svg:nth-child(2),.crowd svg:nth-child(4){--y:22%}
+/* 半身像下沿淡出，不留一刀切的边 */
+.crowd svg,.heads svg,.champ .ic{-webkit-mask:linear-gradient(#000 80%,#0000 98%);mask:linear-gradient(#000 80%,#0000 98%)}
 .crowd svg:nth-child(2n){animation-delay:.08s}.crowd svg:nth-child(3n){animation-delay:.16s}@keyframes hop{from{transform:translateY(60%);opacity:0}}
 .home h1{display:flex;justify-content:center;gap:8px;font-size:min(15vw,72px);line-height:1;position:relative}
 .home h1 span{background:var(--tile);color:var(--ink);width:1.42em;padding:.32em 0 .36em;text-align:center;border-radius:.17em;text-shadow:0 1px 0 #fff;box-shadow:inset 0 2px 0 #fff,inset 0 0 0 1px #fff8,0 .07em 0 var(--ivory2),0 .17em 0 var(--jade),0 .2em .02em #04211f,0 .36em .3em #0008}
