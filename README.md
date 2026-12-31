@@ -3,7 +3,7 @@
 
 ## 词联对抗
 
-中文词语联想分队对抗，玩法类似 Codenames（行动代号）。纯静态网页，不用构建，打开 `index.html` 就能玩。
+中文词语联想分队对抗，玩法类似 Codenames（行动代号）。打开 `index.html` 就能玩，不用构建，AI 用内置大脑。想让 AI 换成真的 Claude，按下面放到 Render 上。
 
 ### 文件
 
@@ -20,7 +20,27 @@
 | `ai.js` | 发牌挑选、内置 AI、Claude 提示词与校验 |
 | `faces.js` `tutorial.js` | 角色头像、图片教程 |
 | `app.js` `style.css` | 界面与流程 |
-| `test/` | `node test/run.js` 规则测试；`node test/sim.js normal hard full` 自对弈 |
+| `server/` `render.yaml` | 放到 Render 上用的小后端：发网页、替网页问 Claude |
+| `test/` | `node test/run.js` 规则测试；`node test/server.js` 后端测试；`node test/sim.js normal hard full` 自对弈 |
+
+### 放到 Render，用真的 Claude
+
+1. 打开 https://dashboard.render.com/blueprints ，点 New Blueprint Instance，选这个仓库（会读取 `render.yaml`）。
+2. 按提示填变量：
+   - `ANTHROPIC_API_KEY`：Claude 的密钥。不填也能打开，AI 用内置大脑。
+   - `ACCESS_CODE`：访问码，建议填。不填的话，拿到网址的人都能花你的额度。朋友第一次打开时输入一次就行。
+3. 部署完打开 Render 给的网址，AI 默认就是 Claude。以后 main 有新提交会自动更新。
+
+密钥只在 Render 上，网页和仓库里都没有。网页只把局面交给服务器，提示词由服务器拼，所以别人没法把它当免费聊天接口用。连不上、余额不够、次数用完时，游戏里会说明原因，可以一键改用内置大脑，下一局再连。免费方案闲置一阵会休眠，第一次打开要等半分钟左右；对局存在手机里，休眠不会丢。
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `CLAUDE_MODEL` | `claude-opus-5-6` | 用哪个模型，想省钱可以换 `claude-sonnet-5-6` 或 `claude-haiku-5-5` |
+| `AI_DAILY_CALLS` | 1500 | 全站每天最多问几次 |
+| `AI_PER_MINUTE` | 40 | 同一个来源每分钟最多问几次 |
+| `AI_CONCURRENCY` | 8 | 同时最多问几个 |
+
+本机调试：`npm install` 后 `npm run dev`，用假 Claude 走完整条路，不联网、不花钱。
 
 ### 规则取值
 
@@ -152,6 +172,11 @@
 
 **第一版**
 - 规则、棋盘、内置 AI 与 Claude、同屏多人。
+
+第十三轮：顶部改回两行，接上真的 Claude
+- 第一行放两队剩余数和进度格子，正中留空给刘海和挖孔；第二行是线索条和菜单。两行一共 80 像素，聊天仍能看到 13 行左右。
+- 加了小后端和 `render.yaml`，写法参照《截码对决》。来路有三种：在 Claude 里打开用打开者的额度，放在 Render 上用服务器的密钥，都没有就用内置大脑。
+- 后端 7 组检查：不该给看的文件给不到、词库外的内容不收、访问码、每日和每分钟上限、官方 SDK 的请求格式和各种出错。都用假接口测，没花真钱，真的 Claude 还没打过整局。
 
 ### 还没做
 

@@ -1,0 +1,13 @@
+{
+  "name": "cilian-duikang",
+  "version": "1.0.0",
+  "private": true,
+  "description": "词联对抗：中文词语联想分队对抗桌游",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "AI_PROVIDER=mock node server/index.js",
+    "test": "node test/run.js && node test/server.js"
+  },
+  "dependencies": { "@anthropic-ai/sdk": "^1.25.0" }
+}

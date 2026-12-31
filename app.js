@@ -25,17 +25,29 @@ let G = null, view = 'home', sheet = null, sel = null, marks = [], draft = { w: 
 let paused = false, showKey = true, acked = false, busy = false, rush = false, step = null, flip = -1, run = 0, pre = null, asking = false, seatAt = null, tutPage = 0, tut = {};
 
 // ---------- Claude ----------
-let sample, sampleReady = false; const claude = self.claude;
-if (claude?.use) claude.use('sample').then(s => { sample = s; }, () => { sample = null; }).finally(() => { sampleReady = true; if (sheet === 'settings') openSheet('settings'); }); else { sample = null; sampleReady = true; }
-const useClaude = () => set.engine === 'claude' && sample !== null;
+// 三种来路：在 Claude 里打开用打开者的额度；自己的服务器（Render）有密钥就走服务器；都没有就用内置大脑
+let sample, sampleReady = false, server = null, resting = false; const claude = self.claude;
+const settled = () => { sampleReady = true; if (sheet === 'settings') openSheet('settings'); };
+if (claude?.use) claude.use('sample').then(s => { sample = s; }, () => { sample = null; }).finally(settled);
+else if (/^https?:$/.test(location.protocol) && !/\.github\.io$/.test(location.hostname)) fetch('api/info', { signal: AbortSignal.timeout?.(8000) }).then(r => r.ok ? r.json() : null).then(async o => {
+  sample = o?.ai ? server = { code: String(store.get('code') || '') } : null;
+  if (o?.lock && !(server.code && await unlock())) { sample = null; server.locked = true; if (view === 'home' && !sheet) openSheet('code'); }
+}).catch(() => { sample = null; }).finally(settled);
+else { sample = null; sampleReady = true; }
+const useClaude = () => set.engine === 'claude' && sample !== null && !resting; // resting：这一局先歇着，下一局再连
 const nap = ms => new Promise(r => setTimeout(r, ms));
 async function call(f) {
   for (let i = 0; !sampleReady && i < 80; i++) await nap(100);
   if (!sample) throw { code: 'unavailable' };
   return Promise.race([f(sample), nap(75000).then(() => { throw { code: 'timeout' }; })]);
 }
-const ask = { json: p => call(s => s.json(p, { cache: false })), text: p => call(async s => (await s(p, { cache: false })).text) };
-const AIERR = { unavailable: '这里连不上 Claude。', not_granted: '没有获得使用 Claude 的许可。', rate_limited: 'Claude 的额度暂时到上限了。', bad_answer: 'Claude 这次没给出有效的词。', timeout: 'Claude 想得太久了。' };
+async function post(kind, args) {
+  let r, o; try { r = await fetch('api/ask', { method: 'POST', headers: { 'content-type': 'application/json', 'x-access': encodeURIComponent(server.code) }, body: JSON.stringify({ kind, args }), signal: AbortSignal.timeout?.(74000) }); o = await r.json(); } catch (e) { throw { code: e?.name === 'TimeoutError' ? 'timeout' : 'unavailable' }; }
+  if (!r.ok) throw { code: o?.error || 'unavailable' }; return o.data ?? o.text ?? o;
+}
+const unlock = async () => { try { await post('hello', []); return true; } catch (e) { return e.code !== 'locked'; } };
+const ask = { remote: () => !!server, post: (k, a) => call(() => post(k, a)), json: p => call(s => s.json(p, { cache: false })), text: p => call(async s => (await s(p, { cache: false })).text) };
+const AIERR = { unavailable: '这里连不上 Claude。', not_granted: '没有获得使用 Claude 的许可。', rate_limited: 'Claude 的额度暂时到上限了。', bad_answer: 'Claude 这次没给出有效的词。', timeout: 'Claude 想得太久了。', daily: '今天问 Claude 的次数用完了。', auth: 'Claude 的密钥不对。', billing: 'Claude 账户余额不够了。', model: '服务器上填的模型用不了。', locked: '访问码不对。' };
 const py = w => self.pinyinPro.pinyin(w, { toneType: 'none', type: 'array' }), pyf = () => self.pinyinPro && py;
 const check = (w, team) => E.checkClue(G, w, pyf(), team);
 
@@ -59,7 +71,7 @@ const HOT = { red: ['you', 'you', null], blue: ['you', 'you', null] };
 
 function start(c, hot) {
   const first = set.first === 'random' ? undefined : set.first;
-  G = AI.deal(E, { pool: Lex.words, size: set.size, seats: seatsOf(c), first, likes: set.likes, rules: set.rules, free: !!set.free, avoid: store.get('last') || [] });
+  resting = false; G = AI.deal(E, { pool: Lex.words, size: set.size, seats: seatsOf(c), first, likes: set.likes, rules: set.rules, free: !!set.free, avoid: store.get('last') || [] });
   Object.assign(G, { cast: clone(c), hot: !!hot, feed: [], plan: null, asked: 0 });
   store.set('last', G.cards.map(x => x.w)); store.set('seen', 1);
   view = 'game'; reset(); const m = myTeam(); say('sys', m ? `你在${TEAM[m].name}，要找齐 ${E.left(G, m)} 个词，对方 ${E.left(G, E.other(m))} 个。${m === G.first ? '你们先来。' : '对方先来。'}` : `${TEAM[G.first].name}先手，要找 ${E.left(G, G.first)} 个词，对方 ${E.left(G, E.other(G.first))} 个。`); go();
@@ -284,7 +296,8 @@ function bar() {
 }
 function hud() {
   const { open } = shown(), side = t => { const n = G.cards.filter((c, i) => c.o === t && !open[i]).length, all = G.cards.filter(c => c.o === t).length; return `<button class="side ${t}${G.phase !== 'over' && G.turn === t ? ' on' : ''}" data-log="${t}" id="hud-${t}" aria-label="${TEAM[t].name}，还剩 ${n} 个词，点开看线索历史">${ico(TEAM[t].ico)}<b${bump === t ? ' class="bump"' : ''}>${n}</b><span class="left">${Array.from({ length: all }, (_, i) => `<i class="${i < all - n ? 'on' : ''}"></i>`).join('')}</span></button>`; };
-  return `<div class="hud">${side('red')}${band()}${side('blue')}<button class="ghost round" id="openMenu" aria-label="菜单">${ico('menu')}</button></div>`;
+  // 第一行两边是比分和进度格子，正中留给刘海；第二行线索条和菜单
+  return `<div class="hud"><div class="score">${side('red')}${side('blue')}</div><div class="row2">${band()}<button class="ghost round" id="openMenu" aria-label="菜单">${ico('menu')}</button></div></div>`;
 }
 // 快进、恢复全屏浮在聊天右上角，不另占一行
 function pill(solo) {
@@ -367,13 +380,14 @@ function seatBody() {
   return `<h2>${TEAM[t].name} · ${i ? '猜词' : '出线索'}</h2>${cur === 'you' ? '' : `<button class="main wide" data-take="you">我坐这里</button>`}<div class="grid">${CAST.map(c => `<button data-take="${c.id}" aria-pressed="${c.id === cur}">${face(c.id, t)}<b>${c.n}</b><span>${c.tag}</span><small>${c.id === cur ? '就是它' : used.includes(c.id) ? '已上场' : c.d}</small></button>`).join('')}</div>`;
 }
 function settingsBody() {
-  return `<h2>设置</h2><div class="opts s">${sample === null ? '' : `<label>AI 大脑</label>${seg('engine', [['claude', 'Claude'], ['local', '内置']], 'AI 大脑')}`}<label>难度</label>${seg('level', LEVELS, '难度')}<label>线索</label>${seg('likes', [['', '综合'], ['活', '生活'], ['影', '影视'], ['典', '历史']], '线索偏好')}<label>规则</label>${seg('rules', [['casual', '休闲'], ['std', '标准'], ['strict', '严格']], '规则')}<label>0 和 ∞</label><div class="seg"><button data-set="free" data-v="" aria-pressed="${!set.free}">不用</button><button data-set="free" data-v="1" aria-pressed="${!!set.free}">可以出</button></div><label>节奏</label>${seg('pace', [['slow', '慢'], ['normal', '适中'], ['fast', '快']], '节奏')}<label>声音</label><div class="seg"><button data-set="sound" data-v="1" aria-pressed="${!!set.sound}">开</button><button data-set="sound" data-v="" aria-pressed="${!set.sound}">关</button></div>${fsOk() ? `<label>全屏</label><div class="seg"><button data-set="full" data-v="1" aria-pressed="${!!set.full}">自动</button><button data-set="full" data-v="" aria-pressed="${!set.full}">不用</button></div>` : ''}</div>
+  return `<h2>设置</h2><div class="opts s">${server?.locked ? '<label>AI 大脑</label><button data-do="code">输入访问码，用 Claude</button>' : sample === null ? '' : `<label>AI 大脑</label>${seg('engine', [['claude', 'Claude'], ['local', '内置']], 'AI 大脑')}`}<label>难度</label>${seg('level', LEVELS, '难度')}<label>线索</label>${seg('likes', [['', '综合'], ['活', '生活'], ['影', '影视'], ['典', '历史']], '线索偏好')}<label>规则</label>${seg('rules', [['casual', '休闲'], ['std', '标准'], ['strict', '严格']], '规则')}<label>0 和 ∞</label><div class="seg"><button data-set="free" data-v="" aria-pressed="${!set.free}">不用</button><button data-set="free" data-v="1" aria-pressed="${!!set.free}">可以出</button></div><label>节奏</label>${seg('pace', [['slow', '慢'], ['normal', '适中'], ['fast', '快']], '节奏')}<label>声音</label><div class="seg"><button data-set="sound" data-v="1" aria-pressed="${!!set.sound}">开</button><button data-set="sound" data-v="" aria-pressed="${!set.sound}">关</button></div>${fsOk() ? `<label>全屏</label><div class="seg"><button data-set="full" data-v="1" aria-pressed="${!!set.full}">自动</button><button data-set="full" data-v="" aria-pressed="${!set.full}">不用</button></div>` : ''}</div>
     <p class="note">${{ easy: '难度简单：AI 常犯糊涂，线索直白。', normal: '难度标准：AI 偶尔想歪，会补漏。', hard: '难度困难：AI 很少失手，会用你们的线索做排除。' }[set.level]}</p>
     <p class="note">${{ casual: '规则休闲：线索和棋盘同字只提醒。', std: '规则标准：同字、谐音都会被拦下。', strict: '规则严格：违规直接作废，对方多盖一张自己的词；出题理由留到复盘。' }[set.rules]}下一局生效。</p>
     ${set.free ? '<p class="note">出线索时，数量减到头是 0，加到头是 ∞。</p>' : ''}
-    <p class="note">${set.engine === 'local' || sample === null ? '内置 AI 反应快，不用额度。你出线索时，它只认识词典里的词。' : 'Claude 听得懂任何线索，用的是打开页面的人自己的额度。'}</p>
+    <p class="note">${set.engine === 'local' || sample === null ? '内置 AI 反应快，不用额度。你出线索时，它只认识词典里的词。' : server ? 'Claude 听得懂任何线索，每一步要想几秒。' : 'Claude 听得懂任何线索，用的是打开页面的人自己的额度。'}</p>
     <div class="row"><button data-do="rules">规则说明</button><button data-do="hot">一台设备多人玩</button></div>`;
 }
+const codeBody = () => `<h2>输入访问码</h2><form id="codeForm"><input id="code" autocomplete="off" autocapitalize="off" enterkeyhint="go" aria-label="访问码" placeholder="访问码"><button class="main">确定</button></form><p class="note" id="codeMsg" role="alert">填对了，AI 就换成 Claude。不填也能玩，用内置 AI。</p>`;
 const menuBody = () => `<h2>菜单<small>第 ${G.round} 轮</small></h2><div class="list two">${E.canVoid(G) && human(G.turn, 'spy') && human(G.turn, 'guess') ? '<button data-do="void">判这条线索违规</button>' : ''}<button data-do="log">线索历史</button><button data-do="tutorial">教程</button><button data-do="rules">规则说明</button><button data-do="settings">设置</button>${fsOk() ? `<button data-do="full">${fsNow() ? '退出全屏' : '全屏'}</button>` : ''}<button data-do="home">回首页</button></div>`;
 // 教程里的小局，规矩和正式对局一样：翻错立刻结束，猜满还能多翻一个，翻过一个才能收手
 const KIND = { r: 'red', b: 'blue', n: 'neutral', d: 'death' };
@@ -398,15 +412,21 @@ const RULES = [
 ];
 const HOUSE = ['线索最多 8 个字，不能和没翻开的词共用汉字，也不能谐音、拆字。', '同一队不能重复用一条线索。', '16 词快速局：先手 6 个，后手 5 个，中立 4 个，致命 1 个。', '词尾的「子」不算同字。', '内置 AI 只认识词典里的说法，对不上时会先提醒。', '设置里可以改成休闲（同字只提醒）或严格（违规就罚，对方只剩一个时只作废），也可以打开 0 和 ∞：0 表示己方词都和它无关，∞ 表示不说个数；两种都不限次数，也没有额外一次。AI 自己不会出 0 和 ∞。'];
 const rulesBody = () => `<h2>规则说明</h2>${RULES.map(([h, x]) => `<section class="rule"><b>${h}</b><p>${x}</p></section>`).join('')}<section class="rule house"><b>中文版额外约定</b>${HOUSE.map(x => `<p>${x}</p>`).join('')}</section>`;
-const SHEETS = { rules: rulesBody, log: () => logBody(), red: () => logBody('red'), blue: () => logBody('blue'), seat: seatBody, settings: settingsBody, menu: menuBody, tutorial: tutBody };
+const SHEETS = { rules: rulesBody, log: () => logBody(), red: () => logBody('red'), blue: () => logBody('blue'), seat: seatBody, settings: settingsBody, menu: menuBody, tutorial: tutBody, code: codeBody };
 function openSheet(k) { const same = sheet === k; sheet = k; $('#sheetBody').innerHTML = `<button class="x" data-do="close" aria-label="关闭">×</button>` + SHEETS[k](); dlg.className = k; if (!dlg.open) dlg.showModal(); if (!same) dlg.scrollTop = 0; }
 function closeSheet() { sheet = null; if (dlg.open) dlg.close(); }
 dlg.addEventListener('close', () => { sheet = null; });
+dlg.addEventListener('submit', async ev => {
+  if (ev.target.id !== 'codeForm') return; ev.preventDefault();
+  server.code = $('#code').value.trim(); if (!server.code) return;
+  if (await unlock()) { store.set('code', server.code); server.locked = false; sample = server; resting = false; closeSheet(); if (view === 'game' && aiErr) { aiErr = null; go(); } }
+  else if ($('#codeMsg')) { $('#codeMsg').textContent = '不对，再看看。'; $('#codeMsg').className = 'note bad'; }
+});
 
 // ---------- 操作 ----------
 const goHome = () => { run++; pre = null; sel = null; rush = false; view = 'home'; closeSheet(); render(); };
 const toTutorial = () => { tutPage = 0; tut = {}; openSheet('tutorial'); };
-const DO = { close: closeSheet, log: () => openSheet('log'), settings: () => openSheet('settings'), tutorial: toTutorial, rules: () => openSheet('rules'), home: goHome, void() { closeSheet(); E.voidClue(G); say('sys', '线索违规，这轮作废。'); sel = null; acked = false; go(); }, hot: () => start(HOT, true),
+const DO = { close: closeSheet, log: () => openSheet('log'), settings: () => openSheet('settings'), code: () => openSheet('code'), tutorial: toTutorial, rules: () => openSheet('rules'), home: goHome, void() { closeSheet(); E.voidClue(G); say('sys', '线索违规，这轮作废。'); sel = null; acked = false; go(); }, hot: () => start(HOT, true),
   full() { closeSheet(); fsNow() ? outFull() : goFull(); } };
 const CLICK = {
   newest() { const f = $('.feed'); f.scrollTo({ top: f.scrollHeight, behavior: 'smooth' }); },
@@ -415,7 +435,7 @@ const CLICK = {
   resume() { view = 'game'; aiErr = null; paused = false; rush = false; go(); }, toHome: goHome, openTutorial: toTutorial, openSettings: DO.settings, openMenu() { openSheet('menu'); }, openLog: DO.log,
   ack() { acked = true; render(); }, confirm() { if (sel === null) return; if (G.phase === 'cover') { doCover(sel); render(); setTimeout(go, 900); } else humanFlip(sel); }, end() { say('sys', `${TEAM[G.turn].name}收手`); E.endTurn(G); explain(); sel = null; acked = false; go(); },
   retry() { aiErr = null; go(); }, pause() { paused = !paused; sel = null; go(); }, key() { showKey = !showKey; render(); }, rush() { rush = true; render(); },
-  toLocal() { aiErr = null; set.engine = 'local'; if (G.phase === 'guess' && human(G.turn, 'spy') && !AI.knows(G.clue.w)) { if (E.canVoid(G)) { draft = { ...G.clue }; err = `内置 AI 不认识「${G.clue.w}」，换一个吧。`; E.retractClue(G); } else { E.endTurn(G); } } go(); },
+  toLocal() { aiErr = null; resting = true; if (G.phase === 'guess' && human(G.turn, 'spy') && !AI.knows(G.clue.w)) { if (E.canVoid(G)) { draft = { ...G.clue }; err = `内置 AI 不认识「${G.clue.w}」，换一个吧。`; E.retractClue(G); } else { E.endTurn(G); } } go(); },
   less() { draft.n = draft.n === E.INF ? E.left(G, G.turn) : draft.n - 1; err = hint = ''; render(); }, more() { draft.n = G.free && draft.n >= E.left(G, G.turn) ? E.INF : draft.n + 1; err = hint = ''; render(); },
   idea() { err = hint = tip = ''; ideas = AI.ideas(E.spyView(G), check, marks.length ? marks : null, recent, set.likes); render(); },
   async askMate() {
@@ -426,7 +446,7 @@ const CLICK = {
   prev() { setStep((step ?? G.events.length) - 1); }, next() { setStep((step ?? G.events.length) + 1); },
 };
 function setStep(k) { step = Math.max(0, Math.min(G.events.length, k)); render(); }
-function setOpt(k, v) { set[k] = k === 'sound' || k === 'free' || k === 'full' ? !!v : v; if (k === 'full') v ? goFull() : fsNow() && outFull(); pre = null; store.set('set', set); if (dlg.open) openSheet(sheet); if (view === 'lineup') render(); }
+function setOpt(k, v) { if (k === 'engine') resting = false; set[k] = k === 'sound' || k === 'free' || k === 'full' ? !!v : v; if (k === 'full') v ? goFull() : fsNow() && outFull(); pre = null; store.set('set', set); if (dlg.open) openSheet(sheet); if (view === 'lineup') render(); }
 function take(id) {
   const [t, i] = seatAt, cur = set.cast[t][i], c = set.cast, at = ['red', 'blue'].flatMap(x => [0, 1, 2].map(j => [x, j])).find(([x, j]) => c[x][j] === id);
   if (at) c[at[0]][at[1]] = cur; else if (cur === 'you') { closeSheet(); return; } c[t][i] = id; store.set('set', set); closeSheet(); render();

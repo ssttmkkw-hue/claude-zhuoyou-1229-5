@@ -352,10 +352,14 @@ ${word ? `队友问你：「${word}」行不行？给出态度和理由。` : '�
 一到两句，40 字以内，带上性格，像朋友打牌时说话。只输出这句话。`;
   const text = (x, n) => typeof x === 'string' ? x.replace(/\s+/g, ' ').trim().slice(0, n) : '', arr = x => Array.isArray(x) ? x : [];
 
+  // 有自家后端时只交局面，由后端拼提示词；在 Claude 里打开时直接交提示词
+  const PROMPT = { clue: cluePrompt, trial: trialPrompt, guess: guessPrompt, ask: askPrompt };
+  const send = (ask, kind, ...args) => ask.remote?.() ? ask.post(kind, args) : ask[kind === 'ask' ? 'text' : 'json'](PROMPT[kind](...args));
+
   async function claudeClue(ask, v, level, check, { who, recent = [], likes = '' } = {}) {
     const rejected = [];
     for (let k = 0; k < 2; k++) {
-      const r = await ask.json(cluePrompt({ ...v, used: v.used.concat(recent) }, level, who, rejected, likes)), opts = [];
+      const r = await send(ask, 'clue', { ...v, used: v.used.concat(recent) }, level, who, rejected, likes), opts = [];
       for (const o of arr(r?.options)) {
         const w = text(o?.clue, 20), bad = check(w), targets = [...new Set(arr(o?.targets))].filter(t => v.mine.includes(t));
         if (bad) { if (w) rejected.push(bad); continue; }
@@ -364,21 +368,21 @@ ${word ? `队友问你：「${word}」行不行？给出态度和理由。` : '�
       if (!opts.length) continue;
       if (level === 'easy' || opts.length === 1) return opts[0];
       // 找一位只看得到词面的“模拟队友”先猜一遍，挑真的能被猜中的那条，有趣程度用来分高下
-      let ans = []; try { ans = arr((await ask.json(trialPrompt([...v.mine, ...v.theirs, ...v.neutral, ...v.death].sort(), opts)))?.answers); } catch (e) { if (e?.code) throw e; }
+      let ans = []; try { ans = arr((await send(ask, 'trial', [...v.mine, ...v.theirs, ...v.neutral, ...v.death].sort(), opts))?.answers); } catch (e) { if (e?.code) throw e; }
       opts.forEach((o, i) => { let hit = 0, bad = 0; for (const w of arr(ans[i]).slice(0, o.n)) { if (v.mine.includes(w)) hit++; else { bad = v.death.includes(w) ? 4 : v.theirs.includes(w) ? 1 : .5; break; } } o.score = hit - bad + o.fun * .18; });
       return opts.sort((a, b) => b.score - a.score)[0];
     }
     return null; // 两次都没有合法线索，交给调用方改用内置
   }
   async function claudeGuess(ask, v, level, who) {
-    const r = await ask.json(guessPrompt(v, level, who)), seen = new Set(), picks = [];
+    const r = await send(ask, 'guess', v, level, who), seen = new Set(), picks = [];
     for (const p of arr(r?.picks)) { const w = text(p?.word, 20); if (v.words.includes(w) && !seen.has(w)) { seen.add(w); picks.push({ w, why: text(p.why, 30) }); } }
     if (!picks.length && !v.picks) throw { code: 'bad_answer' };
     const talk = arr(r?.talk).slice(0, 4).map((t, i) => ({ who: who[/乙/.test(String(t?.who)) ? 1 : /甲/.test(String(t?.who)) ? 0 : i % 2] || who[0], text: text(t?.say, 60) })).filter(t => t.text);
     for (const p of picks) p.by = talk.find(t => t.text.includes(p.w))?.who; // 谁先提的，翻错了算谁的
     return { talk, picks: picks.slice(0, v.clue.n === 0 ? 5 : Math.max(0, v.clue.n - v.hits) + 1) };
   }
-  const claudeAsk = async (ask, v, level, who, word) => text(await ask.text(askPrompt(v, level, who, word)), 90) || '……我也说不好。';
+  const claudeAsk = async (ask, v, level, who, word) => text(await send(ask, 'ask', v, level, who, word), 90) || '……我也说不好。';
 
   return { LEVEL, deal, assoc, knows, lands, reason, rankClues, localClue, ideas, localGuess, localAsk, claudeClue, claudeGuess, claudeAsk, cluePrompt, guessPrompt, trialPrompt, askPrompt, owed, coverPick };
 })();
